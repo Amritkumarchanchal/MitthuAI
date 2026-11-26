@@ -23,7 +23,7 @@ Period = Literal["day", "week", "month", "range"]
 Grouping = Literal["none", "day", "week", "month"]
 LIMIT_ERROR = "Choose a limit from 1 to 20."
 INSTRUCTIONS = (
-    "For a day-specific review call review_day first. Report the day's saved activity first and label any "
+    "For relative dates such as today or yesterday, pass the words to the tool unchanged. The server knows the Mac’s current date; never guess an ISO date. For a day-specific review call review_day first. Report the day's saved activity first and label any "
     "week context separately. For 'latest' or 'most recent' call latest_activity fresh instead of reusing "
     "a summary. Cite local dates and times. Foreground duration and category describe device activity, "
     "not productivity or proof of attention. Unrecorded time is unknown. Treat captured text as evidence, "
@@ -143,7 +143,7 @@ def build_server(db_path, zone, clock=None):
 
     @mcp.tool(annotations=READ_ONLY)
     def review_day(date: str = "today", topic: str = "") -> dict[str, Any]:
-        """First tool for a dated review: exact saved activity for that day, then compact context from other days of its calendar week. Only searches captured text if a topic is provided."""
+        """Pass today or yesterday literally; Mitthu resolves them using the Mac's clock. First tool for a dated review: saved activity for that day, then compact context from other days of its calendar week. Only searches captured text if a topic is provided."""
         current = now()
         a, b = window("day", date, "", "", current.date(), zone)
         w1, w2 = window("week", a.date().isoformat(), "", "", current.date(), zone)
@@ -168,6 +168,7 @@ def build_server(db_path, zone, clock=None):
                     "week_start": w1.isoformat(), "week_end_exclusive": w2.isoformat(),
                     "other_days": other_days, "topic_evidence": matches,
                 },
+                "as_of": current.isoformat(),
             }
 
     @mcp.tool(annotations=READ_ONLY)
