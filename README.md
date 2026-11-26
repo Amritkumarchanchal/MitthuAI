@@ -105,6 +105,12 @@ anchored to the deadline phrase, never guessing a written year, flagging
 ambiguous `12/09/2026`-style dates as *check date*, and capped at one item per
 kind per due day per screen.
 
+## Connect LM Studio (read-only MCP)
+
+[Mitthu Local MCP](docs/LOCAL_MCP.md) reads saved activity over local stdio. It
+supports daily, weekly and monthly reviews, latest activity, local text search,
+and reminder lookups. [How tracking and retrieval work](docs/TRACKING_AND_MCP.md)
+
 ## Connect Claude (MCP)
 
 Settings shows these with your token filled in.
