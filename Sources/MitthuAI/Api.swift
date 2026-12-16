@@ -45,6 +45,22 @@ final class Api {
                 "model_assist": Config.shared.modelAssist,
                 "model_status": ModelAssist.status,
                 "ai_enabled": Config.shared.aiEnabled,
+                "dl_enabled": Config.shared.dlEnabled,
+                "dl_mail": Config.shared.dlMail,
+                "dl_web": Config.shared.dlWeb,
+                "dl_chats": Config.shared.dlChats,
+                "dl_other": Config.shared.dlOtherApps,
+                "dl_spoken": Config.shared.dlSpoken,
+                "dl_hourly_cap": Config.shared.dlHourlyCap,
+                "dl_ignore": Config.shared.dlIgnore,
+                "remind_day_before": Config.shared.remindDayBefore,
+                "remind_on_day": Config.shared.remindOnDay,
+                "min_lead_hours": Config.shared.minLeadHours,
+                "quiet_hours": Config.shared.quietHours,
+                "quiet_start": Config.shared.quietStart,
+                "quiet_end": Config.shared.quietEnd,
+                "revision_enabled": Config.shared.revisionEnabled,
+                "revision_days": Config.shared.revisionDays.map { $0 == $0.rounded() ? String(Int($0)) : String($0) }.joined(separator: ", "),
                 "ai_base_url": Config.shared.aiBaseURL,
                 "ai_model": Config.shared.aiModel,
                 "ai_key_set": (Keychain.get("ai_api_key")?.isEmpty == false),
@@ -290,6 +306,25 @@ final class Api {
             }
             if let v = body["model_assist"] as? Bool { Config.shared.modelAssist = v }
             if let v = body["ai_enabled"] as? Bool { Config.shared.aiEnabled = v }
+            let c = Config.shared
+            if let v = body["dl_enabled"] as? Bool { c.dlEnabled = v }
+            if let v = body["dl_mail"] as? Bool { c.dlMail = v }
+            if let v = body["dl_web"] as? Bool { c.dlWeb = v }
+            if let v = body["dl_chats"] as? Bool { c.dlChats = v }
+            if let v = body["dl_other"] as? Bool { c.dlOtherApps = v }
+            if let v = body["dl_spoken"] as? Bool { c.dlSpoken = v }
+            if let v = body["dl_hourly_cap"] as? Int { c.dlHourlyCap = max(0, min(v, 100)) }
+            if let v = body["dl_ignore"] as? [String] { c.dlIgnore = v.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty } }
+            var timingChanged = false
+            if let v = body["remind_day_before"] as? Bool, v != c.remindDayBefore { c.remindDayBefore = v; timingChanged = true }
+            if let v = body["remind_on_day"] as? String, ["at", "1h", "3h", "off"].contains(v), v != c.remindOnDay { c.remindOnDay = v; timingChanged = true }
+            if let v = body["min_lead_hours"] as? Double { c.minLeadHours = max(0, min(v, 48)) }
+            if let v = body["quiet_hours"] as? Bool { c.quietHours = v }
+            if let v = body["quiet_start"] as? Int, (0...23).contains(v) { c.quietStart = v }
+            if let v = body["quiet_end"] as? Int, (0...23).contains(v) { c.quietEnd = v }
+            if let v = body["revision_enabled"] as? Bool { c.revisionEnabled = v }
+            if let v = body["revision_days"] as? String { let d = Config.parseDays(v); if !d.isEmpty { c.revisionDays = d } }
+            if timingChanged { store.rescheduleDeadlineNudges() }
             if let v = body["ai_base_url"] as? String { Config.shared.aiBaseURL = v.trimmingCharacters(in: .whitespaces) }
             if let v = body["ai_model"] as? String { Config.shared.aiModel = v.trimmingCharacters(in: .whitespaces) }
             if let k = body["ai_api_key"] as? String {

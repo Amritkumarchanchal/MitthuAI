@@ -98,7 +98,8 @@ final class ContentCapture {
         // Facts are read from the whole screen, not per chunk: chunking exists
         // for embeddings, and a deadline in one chunk needs the sender that may
         // sit in another.
-        guard !Extractors.noFactApps.contains(snap.appName.lowercased()) else { return }
+        guard Extractors.deadlineSourceBlocked(app: snap.appName, title: snap.windowTitle, url: snap.url) == nil
+        else { return }
         Extractors.extractFacts(from: text,
                                 source: "\(snap.appName): \(snap.windowTitle)",
                                 store: store,

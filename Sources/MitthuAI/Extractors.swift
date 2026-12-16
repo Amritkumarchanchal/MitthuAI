@@ -112,7 +112,7 @@ enum Extractors {
     /// A promo-heavy inbox can otherwise turn one screen into a dozen tasks.
     private static var extractedHourStart = Date().timeIntervalSince1970
     private static var extractedThisHour = 0
-    private static let hourlyFactCap = 6
+    private static var hourlyFactCap: Int { Config.shared.dlHourlyCap }
 
     private static func withinRateCap() -> Bool {
         let now = Date().timeIntervalSince1970
@@ -140,6 +140,78 @@ enum Extractors {
     /// Apps whose screens list things with dates but never hold a task:
     /// Finder's "Date Modified" column is every file's "Today at …".
     static let noFactApps: Set<String> = ["finder", "app store", "system settings", "activity monitor"]
+
+    // MARK: - Where deadlines may come from
+
+    enum SourceClass: String { case mitthuai, mail, chat, web, other }
+
+    private static let mailApps: Set<String> = ["mail", "outlook", "microsoft outlook", "spark", "spark desktop",
+                                                "airmail", "mimestream", "thunderbird", "proton mail", "canary mail"]
+    private static let mailHosts = ["mail.google.com", "outlook.live.com", "outlook.office.com",
+                                    "outlook.office365.com", "mail.yahoo.com", "mail.proton.me"]
+    private static let chatApps: Set<String> = ["messages", "whatsapp", "telegram", "telegram lite", "slack",
+                                                "discord", "signal", "microsoft teams", "teams", "messenger",
+                                                "skype", "element", "wechat", "line"]
+    private static let chatHosts = ["web.whatsapp.com", "web.telegram.org", "discord.com", "app.slack.com",
+                                    "messenger.com", "teams.microsoft.com", "teams.live.com"]
+    private static let browsers: Set<String> = ["safari", "google chrome", "chrome", "arc", "firefox",
+                                                "microsoft edge", "brave browser", "opera", "orion", "vivaldi",
+                                                "chromium", "zen", "dia"]
+
+    /// What kind of place a screen is, for the Settings switches.
+    static func sourceClass(app: String, title: String, url: String?) -> SourceClass {
+        // App names can carry invisible direction marks ("‎WhatsApp").
+        let a = app.lowercased().filter { $0.isLetter || $0.isNumber || $0 == " " }.trimmingCharacters(in: .whitespaces)
+        let host = url.flatMap { URL(string: $0)?.host?.lowercased() } ?? ""
+        let port = url.flatMap { URL(string: $0)?.port }
+        // Our own dashboard: reading it turned Brain's own list (and the
+        // detection log) back into new "deadlines", round and round.
+        if a == "mitthuai" || title.hasPrefix("MitthuAI —") || title.contains("— MitthuAI")
+            || ((host == "localhost" || host == "127.0.0.1") && port == Int(Config.shared.port)) {
+            return .mitthuai
+        }
+        if mailApps.contains(a) || mailHosts.contains(where: { host == $0 || host.hasSuffix("." + $0) })
+            || (browsers.contains(a) && (title.contains(" - Gmail") || title.contains("Inbox (") || title.contains("Outlook"))) {
+            return .mail
+        }
+        if chatApps.contains(a) || chatHosts.contains(where: { host == $0 || host.hasSuffix("." + $0) }) { return .chat }
+        if browsers.contains(a) { return .web }
+        return .other
+    }
+
+    /// The site or app on the "never look here" list that this screen
+    /// matches, if any. Entries are domains ("github.com" also covers
+    /// "gist.github.com") or app names ("Journal").
+    static func ignoredBy(app: String, url: String?) -> String? {
+        let host = url.flatMap { URL(string: $0)?.host?.lowercased() } ?? ""
+        let a = app.lowercased().filter { $0.isLetter || $0.isNumber || $0 == " " }.trimmingCharacters(in: .whitespaces)
+        for raw in Config.shared.dlIgnore {
+            let e = raw.lowercased().trimmingCharacters(in: .whitespaces)
+                .replacingOccurrences(of: "https://", with: "").replacingOccurrences(of: "http://", with: "")
+                .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            if e.isEmpty { continue }
+            if !host.isEmpty, host == e || host.hasSuffix("." + e) { return raw }
+            if let u = url?.lowercased(), e.contains("/"), u.contains(e) { return raw }
+            if a == e { return raw }
+        }
+        return nil
+    }
+
+    /// Whether deadlines may be read from this screen at all, and if not why.
+    static func deadlineSourceBlocked(app: String, title: String, url: String?) -> String? {
+        let c = Config.shared
+        guard c.dlEnabled else { return "deadline finding is off" }
+        if Extractors.noFactApps.contains(app.lowercased()) { return "\(app) never has deadlines" }
+        switch sourceClass(app: app, title: title, url: url) {
+        case .mitthuai: return "MitthuAI's own dashboard"
+        case .mail: if !c.dlMail { return "mail is switched off" }
+        case .chat: if !c.dlChats { return "chats are switched off" }
+        case .web: if !c.dlWeb { return "web pages are switched off" }
+        case .other: if !c.dlOtherApps { return "other apps are switched off" }
+        }
+        if let hit = ignoredBy(app: app, url: url) { return "on your ignore list (\(hit))" }
+        return nil
+    }
 
     static func extractFacts(from text: String, source: String, store: Store,
                              windowTitle: String = "", url: String? = nil) {

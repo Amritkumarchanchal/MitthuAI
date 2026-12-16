@@ -670,14 +670,14 @@ final class Store {
         guard id > 0 else { return nil }
         if let due = dueTs {
             // An item spotted on screen is something you are looking at right
-            // now, so a nudge that would fire within two hours of it only
+            // now, so a nudge that would fire within the lead time of it only
             // repeats what you just read — that was most of the notifications.
             // It still sits in Brain with its due date; you can set one by
             // hand with 📅 (setFactDue doesn't apply this rule).
-            let dayBefore = due - 86400
             let soonest = Date().timeIntervalSince1970 + Store.minNudgeLead
-            if dayBefore > soonest { addReminder(factId: id, fireTs: dayBefore, intervalIdx: -1) }
-            if due > soonest { addReminder(factId: id, fireTs: due, intervalIdx: -1) }
+            for t in Store.nudgeTimes(due: due) where t > soonest {
+                addReminder(factId: id, fireTs: t, intervalIdx: -1)
+            }
         }
         return id
     }
@@ -727,7 +727,42 @@ final class Store {
         return (id, true)
     }
 
-    static let minNudgeLead: Double = 2 * 3600
+    static var minNudgeLead: Double { Config.shared.minLeadHours * 3600 }
+
+    /// When a deadline nudges you, from Settings → Reminders: the day before
+    /// (same time of day) and/or on the day — at the due time, or 1 or 3
+    /// hours ahead of it.
+    static func nudgeTimes(due: Double) -> [Double] {
+        let c = Config.shared
+        var out: [Double] = []
+        if c.remindDayBefore { out.append(due - 86400) }
+        switch c.remindOnDay {
+        case "at": out.append(due)
+        case "1h": out.append(due - 3600)
+        case "3h": out.append(due - 3 * 3600)
+        default: break
+        }
+        return out
+    }
+
+    /// After the timing settings change: re-plan every open deadline's
+    /// future nudges under the new rules. Nudges already shown stay shown.
+    @discardableResult
+    func rescheduleDeadlineNudges() -> Int {
+        let now = Date().timeIntervalSince1970
+        let rows = db.query("""
+            SELECT id, due_ts FROM facts
+            WHERE status = 'open' AND kind IN ('deadline','bill','meeting','task') AND due_ts > ?
+            """, [now])
+        for f in rows {
+            let id = Int64(f.int("id"))
+            db.run("UPDATE reminders SET status = 'cancelled' WHERE fact_id = ? AND status = 'pending' AND interval_idx = -1", [id])
+            for t in Store.nudgeTimes(due: f.double("due_ts")) where t > now {
+                addReminder(factId: id, fireTs: t, intervalIdx: -1)
+            }
+        }
+        return rows.count
+    }
 
     /// Whether this item already has a live revision ladder.
     func hasRevisionLadder(factId: Int64) -> Bool {
@@ -812,9 +847,9 @@ final class Store {
         db.run("UPDATE reminders SET status = 'cancelled' WHERE fact_id = ? AND status = 'pending' AND interval_idx = -1", [id])
         guard let due = dueTs else { return }
         let now = Date().timeIntervalSince1970
-        let dayBefore = due - 86400
-        if dayBefore > now { addReminder(factId: id, fireTs: dayBefore, intervalIdx: -1) }
-        if due > now { addReminder(factId: id, fireTs: due, intervalIdx: -1) }
+        for t in Store.nudgeTimes(due: due) where t > now {
+            addReminder(factId: id, fireTs: t, intervalIdx: -1)
+        }
     }
 
     /// One-time repair of activity that never happened. Before the tracker
@@ -865,6 +900,31 @@ final class Store {
     ///
     /// Nothing is deleted. The ids it touched are kept under
     /// `junk_cleanup_v4_ids`, so the run can be undone by hand. Runs once.
+    /// Once: dismiss open deadlines from places the new source rules no
+    /// longer read — MitthuAI's own dashboard (which fed Brain back into
+    /// itself), switched-off kinds of app, and ignored sites. Dismissed, not
+    /// deleted; the ids are kept in `junk_cleanup_v5_ids`.
+    @discardableResult
+    func cleanupJunkV5() -> Int {
+        guard setting("junk_cleanup_v5") != "1" else { return 0 }
+        var ids: [Int64] = []
+        for f in db.query("SELECT id, source, url FROM facts WHERE status = 'open' AND kind IN ('deadline','bill')") {
+            let source = f.str("source")
+            let app = source.components(separatedBy: ": ").first ?? ""
+            let title = source.components(separatedBy: ": ").dropFirst().joined(separator: ": ")
+            let url = f.str("url").isEmpty ? nil : f.str("url")
+            if Extractors.deadlineSourceBlocked(app: app, title: title, url: url) != nil {
+                let id = Int64(f.int("id"))
+                setFactStatus(id: id, status: "dismissed")
+                ids.append(id)
+            }
+        }
+        setSetting("junk_cleanup_v5_ids", ids.map(String.init).joined(separator: ","))
+        setSetting("junk_cleanup_v5", "1")
+        print("MitthuAI: cleanup v5 dismissed \(ids.count) deadlines from blocked sources")
+        return ids.count
+    }
+
     @discardableResult
     func cleanupJunkV4(force: Bool = false) -> [String: Int] {
         guard force || setting("junk_cleanup_v4") != "1" else { return [:] }
@@ -951,8 +1011,9 @@ final class Store {
             UPDATE reminders SET status = 'cancelled'
             WHERE fact_id = ? AND status = 'pending' AND interval_idx >= 0
             """, [factId])
+        guard Config.shared.revisionEnabled else { return }
         let base = baseTs ?? Date().timeIntervalSince1970
-        let days: [Double] = [1, 3, 7, 14, 30]
+        let days = Config.shared.revisionDays
         for (i, d) in days.enumerated() {
             addReminder(factId: factId, fireTs: base + d * 86400, intervalIdx: i)
         }

@@ -41,6 +41,9 @@ final class ReminderScheduler: NSObject, UNUserNotificationCenterDelegate {
     }
 
     private func check() {
+        // Quiet hours: nothing pops up overnight. What came due waits and is
+        // shown when they end (Settings → Reminders).
+        if Config.shared.isQuiet() { return }
         let now = Date().timeIntervalSince1970
         for r in store.pendingReminders(before: now) {
             let reminderId = Int64(r.int("reminder_id"))
@@ -75,7 +78,7 @@ final class ReminderScheduler: NSObject, UNUserNotificationCenterDelegate {
         let header: String
         switch kind {
         case "watched":
-            header = "Time to revise" + (idx >= 0 ? " (revision \(idx + 1) of 5)" : "")
+            header = "Time to revise" + (idx >= 0 ? " (revision \(idx + 1) of \(max(idx + 1, Config.shared.revisionDays.count)))" : "")
         case "bill":
             header = "Bill due " + whenPhrase(due)
         case "deadline":

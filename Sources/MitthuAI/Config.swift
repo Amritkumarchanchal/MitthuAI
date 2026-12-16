@@ -32,6 +32,27 @@ final class Config {
     // AI insights on the Story page, through any OpenAI-compatible server.
     // Off by default; the key (if any) lives in the Keychain.
     var aiEnabled = false
+    // Deadlines & reminders — see docs/REMINDERS.md. Defaults come from what
+    // was actually kept vs dismissed: mail and web pages gave the real
+    // deadlines; chats (194 dismissed, 0 kept) and other apps were noise.
+    var dlEnabled = true
+    var dlMail = true
+    var dlWeb = true
+    var dlChats = false
+    var dlOtherApps = false
+    var dlSpoken = true            // "tomorrow" / "next Friday" + something to do
+    var dlHourlyCap = 6
+    var dlIgnore: [String] = Config.defaultIgnore
+    static let defaultIgnore = ["github.com", "gitlab.com", "stackoverflow.com",
+                                "chatgpt.com", "claude.ai", "gemini.google.com", "perplexity.ai"]
+    var remindDayBefore = true
+    var remindOnDay = "at"         // "at" | "1h" | "3h" | "off"
+    var minLeadHours = 2.0
+    var quietHours = true
+    var quietStart = 22            // hour, local
+    var quietEnd = 8
+    var revisionEnabled = true
+    var revisionDays: [Double] = [1, 3, 7, 14, 30]
     var aiBaseURL = "http://localhost:11434/v1"   // Ollama's default
     var aiModel = ""
 
@@ -55,6 +76,25 @@ final class Config {
         if let v = store.setting("date_order"), let o = DateParse.Order(rawValue: v) { dateOrder = o }
         modelAssist = store.setting("model_assist") == "1"
         aiEnabled = store.setting("ai_enabled") == "1"
+        func flag(_ k: String, _ def: Bool) -> Bool { store.setting(k).map { $0 == "1" } ?? def }
+        dlEnabled = flag("dl_enabled", true)
+        dlMail = flag("dl_mail", true)
+        dlWeb = flag("dl_web", true)
+        dlChats = flag("dl_chats", false)
+        dlOtherApps = flag("dl_other", false)
+        dlSpoken = flag("dl_spoken", true)
+        if let v = Int(store.setting("dl_hourly_cap") ?? ""), v >= 0 { dlHourlyCap = v }
+        if let raw = store.setting("dl_ignore") { dlIgnore = raw.split(separator: "\n").map(String.init).filter { !$0.isEmpty } }
+        remindDayBefore = flag("remind_day_before", true)
+        if let v = store.setting("remind_on_day"), ["at", "1h", "3h", "off"].contains(v) { remindOnDay = v }
+        if let v = Double(store.setting("min_lead_hours") ?? ""), v >= 0 { minLeadHours = v }
+        quietHours = flag("quiet_hours", true)
+        if let v = Int(store.setting("quiet_start") ?? ""), (0...23).contains(v) { quietStart = v }
+        if let v = Int(store.setting("quiet_end") ?? ""), (0...23).contains(v) { quietEnd = v }
+        revisionEnabled = flag("revision_enabled", true)
+        if let raw = store.setting("revision_days") {
+            let d = Config.parseDays(raw); if !d.isEmpty { revisionDays = d }
+        }
         if let v = store.setting("ai_base_url"), !v.isEmpty { aiBaseURL = v }
         aiModel = store.setting("ai_model") ?? ""
         if let raw = store.setting("video_sources"), !raw.isEmpty {
@@ -82,8 +122,37 @@ final class Config {
         store.setSetting("date_order", dateOrder.rawValue)
         store.setSetting("model_assist", modelAssist ? "1" : "0")
         store.setSetting("ai_enabled", aiEnabled ? "1" : "0")
+        store.setSetting("dl_enabled", dlEnabled ? "1" : "0")
+        store.setSetting("dl_mail", dlMail ? "1" : "0")
+        store.setSetting("dl_web", dlWeb ? "1" : "0")
+        store.setSetting("dl_chats", dlChats ? "1" : "0")
+        store.setSetting("dl_other", dlOtherApps ? "1" : "0")
+        store.setSetting("dl_spoken", dlSpoken ? "1" : "0")
+        store.setSetting("dl_hourly_cap", String(dlHourlyCap))
+        store.setSetting("dl_ignore", dlIgnore.joined(separator: "\n"))
+        store.setSetting("remind_day_before", remindDayBefore ? "1" : "0")
+        store.setSetting("remind_on_day", remindOnDay)
+        store.setSetting("min_lead_hours", String(minLeadHours))
+        store.setSetting("quiet_hours", quietHours ? "1" : "0")
+        store.setSetting("quiet_start", String(quietStart))
+        store.setSetting("quiet_end", String(quietEnd))
+        store.setSetting("revision_enabled", revisionEnabled ? "1" : "0")
+        store.setSetting("revision_days", revisionDays.map { $0 == $0.rounded() ? String(Int($0)) : String($0) }.joined(separator: ", "))
         store.setSetting("ai_base_url", aiBaseURL)
         store.setSetting("ai_model", aiModel)
+    }
+
+    /// "1, 3, 7, 14, 30" → [1, 3, 7, 14, 30]: positive, sorted, de-duplicated, at most 10.
+    static func parseDays(_ raw: String) -> [Double] {
+        let v = raw.split(whereSeparator: { ",; ".contains($0) }).compactMap { Double($0) }.filter { $0 > 0 && $0 <= 365 }
+        return Array(Set(v)).sorted().prefix(10).map { $0 }
+    }
+
+    /// Is `hour:minute` of this date inside quiet hours (which may wrap midnight)?
+    func isQuiet(_ d: Date = Date()) -> Bool {
+        guard quietHours, quietStart != quietEnd else { return false }
+        let h = Calendar.current.component(.hour, from: d)
+        return quietStart < quietEnd ? (h >= quietStart && h < quietEnd) : (h >= quietStart || h < quietEnd)
     }
 
     func isExcluded(app: String) -> Bool {

@@ -145,10 +145,10 @@ menu rather than typing the address.
 | **Story** | The day as activities: what you did, how long, how often you came back, your best focus block, and conclusions. Switch **Day · Week · Month**; move with ← →, a two-finger swipe, or the date picker. In Week/Month, click a day's column to open it. |
 | **Trends** | Category totals over weeks and months. |
 | **Search** | Search everything you've seen on screen. |
-| **Brain** | Deadlines, bills, watched videos and notes it picked up. 📚 marks study material on a revision ladder. |
+| **Brain** | Deadlines, bills, watched videos and notes it picked up. 📚 marks study material on a revision ladder. How items are found and when they remind you: [docs/REMINDERS.md](docs/REMINDERS.md), controlled in Settings → Deadlines & reminders. |
 | **History** | Revision calendar with `.ics` export and Google Calendar links. |
 | **Rules** | "App + title contains … → category". Applies from now on; tick *also apply to past activity* to re-tag history. |
-| **Settings** | Pause, Open at Login, excluded apps, capture switches, video sources, AI, delete a date range, MCP setup. |
+| **Settings** | Pause, Open at Login, where deadlines are looked for and when you're reminded, quiet hours, revision steps, excluded apps, capture switches, video sources, AI, delete a date range, MCP setup. |
 
 **Menu bar 🦜:** Open Dashboard · Pause / Resume Tracking · Open at Login ·
 Quit MitthuAI.
@@ -251,6 +251,7 @@ the exact config. Claude gets these tools: `search_memory`, `get_timeline`,
 | Dashboard says *403* or *unauthorized* | Open it from 🦜 → **Open Dashboard**, which attaches your token, rather than typing the address. |
 | Browser tabs have no links | Allow MitthuAI in System Settings → Privacy & Security → Automation. |
 | No reminders pop up | Allow notifications in System Settings → Notifications → MitthuAI. |
+| Junk deadlines or reminders | Settings → Deadlines & reminders: switch off that kind of place, or add the site/app to *Never look on these sites or apps*. Full logic: [docs/REMINDERS.md](docs/REMINDERS.md). |
 | A site or app is recorded as the wrong kind | Add a Rule (Rules tab), or tap the chip on the Today timeline. |
 | You don't want something recorded | Settings → *Excluded apps*, or 🦜 → **Pause Tracking**. Password managers are excluded by default, and password fields and private browser windows are never read. |
 | AI says "couldn't reach" | For local servers, make sure LM Studio/Ollama is running and a model is loaded. Check the base URL ends in `/v1`. |

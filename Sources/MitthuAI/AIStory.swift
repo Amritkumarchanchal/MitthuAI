@@ -133,7 +133,10 @@ enum AIStory {
                 start = Story.isoDay(c.dateInterval(of: .weekOfYear, for: d)!.start)
             }
         }
-        var r: [String: Any] = ["ready": isReady]
+        let st = settings()
+        var r: [String: Any] = ["ready": isReady,
+                                "configured": !st.baseURL.isEmpty && !st.model.isEmpty,
+                                "model": st.model]
         if let raw = store.setting("ai_story:\(period):\(start)"), let c = parse(raw) {
             r["answer"] = c
         }

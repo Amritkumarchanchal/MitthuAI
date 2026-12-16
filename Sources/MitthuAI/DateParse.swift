@@ -127,7 +127,7 @@ enum DateParse {
         if let kw = keywordRegexes.first(where: { $0.1.firstMatch(in: lower, options: [], range: range) != nil })?.0 {
             return words <= maxWordsKeyword ? "deadline word \"\(kw)\"" : nil
         }
-        guard words <= maxWordsRelative else { return nil }
+        guard words <= maxWordsRelative, Config.shared.dlSpoken else { return nil }
         let relative = relativeWords.first(where: { lower.contains($0) })
             ?? (has(inNDaysRegex, lower) ? "in N days" : nil)
         guard let rel = relative else { return nil }

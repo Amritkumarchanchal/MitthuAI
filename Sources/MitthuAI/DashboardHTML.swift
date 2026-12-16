@@ -122,6 +122,18 @@ enum DashboardHTML {
   .ai-ask { display:flex; justify-content:space-between; align-items:center; gap:12px; }
   .ai-h { font-size:17px; margin:8px 0 10px; }
   .ai-next { margin-top:10px; font-size:13.5px; padding-top:10px; border-top:1px solid var(--line); }
+  .rm-how { margin:8px 0 12px; font-size:13px; }
+  .rm-how summary { cursor:pointer; color:var(--accent); }
+  .rm-how ol { margin:8px 0 0 18px; display:grid; gap:6px; color:var(--dim); }
+  .rm-how b { color:var(--text); }
+  .rm-grid { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  .rm-chk { display:flex; gap:10px; align-items:flex-start; background:var(--panel2); border:1px solid var(--line); border-radius:10px; padding:10px 12px; cursor:pointer; }
+  .rm-chk > span { display:flex; flex-direction:column; gap:2px; }
+  .rm-chk.inline { background:none; border:0; padding:0; align-items:center; }
+  .rm-chk input { margin-top:3px; }
+  .rm-row { align-items:center; gap:8px; margin-top:10px; flex-wrap:wrap; }
+  .rm-row select { max-width:180px; }
+  #rm-ignore { width:100%; font-family:ui-monospace, Menlo, monospace; font-size:12.5px; }
   .ai-grid { display:grid; grid-template-columns: 1.3fr 1fr 1fr; gap:10px; margin-top:10px; }
   .ai-grid label { display:flex; flex-direction:column; gap:4px; font-size:12.5px; color:var(--dim); }
   .st-head h2 { font-size:22px; line-height:1.3; margin-bottom:6px; }
@@ -524,8 +536,52 @@ enum DashboardHTML {
     </div>
     <p class="hint" id="openai-status" style="margin-top:6px">&nbsp;</p>
   </div>
+  <div class="section" id="sec-reminders">
+    <h2>Deadlines &amp; reminders</h2>
+    <p class="hint" style="margin-bottom:6px">MitthuAI reads lines on your screen that state something you have to do by a date — “Last date to apply: Sep 12”, “Assignment due Friday”, “Join the call tomorrow at 5” — files them in Brain, and nudges you before they’re due. These switches decide where it looks and when it nudges.</p>
+    <details class="rm-how"><summary>How it decides, step by step</summary>
+      <ol>
+        <li><b>Where:</b> only the kinds of place switched on below, never MitthuAI’s own dashboard, never your ignore list, and never Finder, App Store, System Settings or Activity Monitor.</li>
+        <li><b>Which lines:</b> a line with a deadline word — <i>due, deadline, last date, expires, renew, pay by, submit by, apply by, closes on, valid till, overdue, pending</i> — up to 45 words; or a spoken date (<i>tomorrow, next Friday, this week, in 3 days</i>) next to something you’d do (<i>meet, call, submit, pay, exam, class, register…</i>), up to 25 words.</li>
+        <li><b>Thrown out:</b> sales and promo copy (<i>% off, shop now, limited time, newsletter…</i>), “due to …”, fragments under 3 words, and chat timestamps.</li>
+        <li><b>The date:</b> the one right after the deadline word. No time given → 9 AM. A written year is trusted; a past date without a year rolls to next year; more than 2 years ahead is ignored. 12/09-style dates are marked <b>check date</b>.</li>
+        <li><b>Once only:</b> one item per kind per due day per screen, nothing already in Brain, and at most the hourly limit below. A line with an amount (₹, $, Rs) is filed as a bill.</li>
+        <li><b>Nudges:</b> at the times below — but never one within the “too soon” window of when you saw it, since you just read it — and never during quiet hours (those wait for the morning).</li>
+      </ol>
+      <p class="hint" style="margin-top:8px">Every rule, with examples: <a href="https://github.com/Amritkumarchanchal/MitthuAI/blob/main/docs/REMINDERS.md" target="_blank" rel="noopener">docs/REMINDERS.md</a>. Why each line was kept or skipped: <i>Recent detections</i>, further down.</p>
+    </details>
+    <div class="toggle-row"><div><b>Find deadlines on screen</b><div class="hint">Off stops new items. Brain keeps what it has, and 📅 still lets you add a date by hand.</div></div><input type="checkbox" id="rm-on" onchange="saveReminders()"></div>
+    <div class="k" style="margin:14px 0 6px">Look in</div>
+    <div class="rm-grid">
+      <label class="rm-chk"><input type="checkbox" id="rm-mail" onchange="saveReminders()"><span><b>Mail</b><span class="hint">Mail, Outlook, Gmail in a browser… where most real deadlines come from</span></span></label>
+      <label class="rm-chk"><input type="checkbox" id="rm-web" onchange="saveReminders()"><span><b>Web pages</b><span class="hint">course portals, application and bill pages</span></span></label>
+      <label class="rm-chk"><input type="checkbox" id="rm-chat" onchange="saveReminders()"><span><b>Chats</b><span class="hint">Messages, WhatsApp, Telegram, Slack… mostly chatter: of 194 found, none were kept</span></span></label>
+      <label class="rm-chk"><input type="checkbox" id="rm-other" onchange="saveReminders()"><span><b>Other apps</b><span class="hint">Notes, Journal, documents, code editors…</span></span></label>
+    </div>
+    <div class="toggle-row" style="margin-top:10px"><div><b>Also catch spoken dates</b><div class="hint">“Join us tomorrow”, “submit by next Friday”. Off = only lines with a deadline word.</div></div><input type="checkbox" id="rm-spoken" onchange="saveReminders()"></div>
+    <div class="row rm-row"><label class="hint">New items at most</label>
+      <select id="rm-cap" onchange="saveReminders()"><option value="2">2</option><option value="4">4</option><option value="6">6</option><option value="10">10</option><option value="20">20</option></select>
+      <span class="hint">per hour</span></div>
+    <div class="k" style="margin:14px 0 6px">Never look on these sites or apps <span class="hint">(one per line — a domain like <code>github.com</code> or an app like <code>Journal</code>)</span></div>
+    <textarea id="rm-ignore" rows="4" onchange="saveReminders()"></textarea>
+
+    <div class="k" style="margin:16px 0 6px">Remind me</div>
+    <div class="row rm-row"><label class="rm-chk inline"><input type="checkbox" id="rm-daybefore" onchange="saveReminders()"><span><b>The day before</b></span></label>
+      <label class="hint" style="margin-left:14px">On the day</label>
+      <select id="rm-onday" onchange="saveReminders()"><option value="at">at the due time</option><option value="1h">1 hour before</option><option value="3h">3 hours before</option><option value="off">no reminder</option></select></div>
+    <div class="row rm-row"><label class="hint">Skip a reminder that would come within</label>
+      <select id="rm-lead" onchange="saveReminders()"><option value="0">0 h</option><option value="1">1 h</option><option value="2">2 h</option><option value="4">4 h</option><option value="12">12 h</option></select>
+      <span class="hint">of seeing the item — you just read it</span></div>
+    <div class="row rm-row"><label class="rm-chk inline"><input type="checkbox" id="rm-quiet" onchange="saveReminders()"><span><b>Quiet hours</b></span></label>
+      <select id="rm-qs" onchange="saveReminders()"><option value="0">12 AM</option><option value="1">1 AM</option><option value="2">2 AM</option><option value="3">3 AM</option><option value="4">4 AM</option><option value="5">5 AM</option><option value="6">6 AM</option><option value="7">7 AM</option><option value="8">8 AM</option><option value="9">9 AM</option><option value="10">10 AM</option><option value="11">11 AM</option><option value="12">12 PM</option><option value="13">1 PM</option><option value="14">2 PM</option><option value="15">3 PM</option><option value="16">4 PM</option><option value="17">5 PM</option><option value="18">6 PM</option><option value="19">7 PM</option><option value="20">8 PM</option><option value="21">9 PM</option><option value="22">10 PM</option><option value="23">11 PM</option></select><span class="hint">to</span>
+      <select id="rm-qe" onchange="saveReminders()"><option value="0">12 AM</option><option value="1">1 AM</option><option value="2">2 AM</option><option value="3">3 AM</option><option value="4">4 AM</option><option value="5">5 AM</option><option value="6">6 AM</option><option value="7">7 AM</option><option value="8">8 AM</option><option value="9">9 AM</option><option value="10">10 AM</option><option value="11">11 AM</option><option value="12">12 PM</option><option value="13">1 PM</option><option value="14">2 PM</option><option value="15">3 PM</option><option value="16">4 PM</option><option value="17">5 PM</option><option value="18">6 PM</option><option value="19">7 PM</option><option value="20">8 PM</option><option value="21">9 PM</option><option value="22">10 PM</option><option value="23">11 PM</option></select>
+      <span class="hint">— reminders wait until they end</span></div>
+    <div class="row rm-row"><label class="rm-chk inline"><input type="checkbox" id="rm-rev" onchange="saveReminders()"><span><b>Revision reminders for study videos</b></span></label>
+      <span class="hint">after</span><input type="text" id="rm-revdays" style="max-width:140px" onchange="saveReminders()"><span class="hint">days</span></div>
+    <p class="hint" id="rm-status" style="margin-top:8px">&nbsp;</p>
+  </div>
   <div class="section">
-    <h2>Deadlines &amp; dates</h2>
+    <h2>Dates</h2>
     <p class="hint" style="margin-bottom:10px">Dates are read with the same on-device parser macOS uses for “Add to Calendar”, anchored to the deadline word — so “Last date to Apply : Sep 12, 2026” lands on the 12th, not on a year digit. A date it isn’t sure about is marked <b>check date</b> in Brain, where 📅 fixes it.</p>
     <div class="row" style="align-items:center">
       <label class="hint">Numeric dates like 12/09/2026 mean:</label>
@@ -806,11 +862,25 @@ async function aiReset() {
   if (seq !== aiSeq) return;
   const box = aiBox();
   if (r.answer) { aiShow(r.answer, true); return; }
-  if (!r.ready) return;                    // AI is off: no card at all
   box.classList.remove('hidden');
+  if (!r.ready) {
+    // Off: say so where you'd look for it, with the one click that fixes it.
+    box.innerHTML = '<div class="ai-ask"><div><b>✨ AI read</b><div class="hint">' +
+      (r.configured ? 'Off. Turn it on to get an AI read of this ' + (mode === 'day' ? 'day' : mode) + ' using ' + esc(r.model) + '.'
+                    : 'Get an AI read of this ' + (mode === 'day' ? 'day' : mode) + ' from a local model (LM Studio, Ollama) or any OpenAI-compatible service.') +
+      '</div></div>' +
+      (r.configured ? '<button class="btn" onclick="aiTurnOn()">Turn on</button>'
+                    : '<button class="btn ghost" onclick="show(\'settings\');document.getElementById(\'set-ai\').scrollIntoView({block:\'center\'})">Set up</button>') +
+      '</div>';
+    return;
+  }
   box.innerHTML = '<div class="ai-ask"><div><b>✨ AI read</b><div class="hint">One short request with this ' +
     (mode === 'day' ? 'day' : mode) + '’s summary — kept afterwards, so it’s paid for once.</div></div>' +
     '<button class="btn" onclick="aiAsk(false)">Ask AI</button></div>';
+}
+async function aiTurnOn() {
+  await api('/api/settings', {method:'POST', body: JSON.stringify({ai_enabled: true})});
+  aiReset();
 }
 async function aiAsk(force) {
   const box = aiBox(), seq = ++aiSeq;
@@ -1583,6 +1653,13 @@ async function loadSettings() {
   document.getElementById('set-excluded').value = s.excluded_apps.join('\n');
   document.getElementById('set-video').value = (s.video_sources || []).join('\n');
   document.getElementById('set-dateorder').value = s.date_order || 'auto';
+  const R = (id, v) => { const el = document.getElementById(id); if (el.type === 'checkbox') el.checked = !!v; else el.value = v; };
+  R('rm-on', s.dl_enabled); R('rm-mail', s.dl_mail); R('rm-web', s.dl_web); R('rm-chat', s.dl_chats);
+  R('rm-other', s.dl_other); R('rm-spoken', s.dl_spoken); R('rm-cap', String(s.dl_hourly_cap));
+  R('rm-ignore', (s.dl_ignore || []).join('\n')); R('rm-daybefore', s.remind_day_before); R('rm-onday', s.remind_on_day);
+  R('rm-lead', String(Math.round(s.min_lead_hours))); R('rm-quiet', s.quiet_hours);
+  R('rm-qs', String(s.quiet_start)); R('rm-qe', String(s.quiet_end)); R('rm-rev', s.revision_enabled); R('rm-revdays', s.revision_days);
+  document.querySelectorAll('#sec-reminders .rm-grid input, #rm-spoken, #rm-cap, #rm-ignore').forEach(el => el.disabled = !s.dl_enabled);
   document.getElementById('set-ai').checked = !!s.ai_enabled;
   document.getElementById('set-ai-url').value = s.ai_base_url || '';
   document.getElementById('set-ai-model').value = s.ai_model || '';
@@ -1630,6 +1707,22 @@ async function saveSettings() {
   loadSettings();
 }
 
+async function saveReminders() {
+  const v = id => document.getElementById(id);
+  const body = {
+    dl_enabled: v('rm-on').checked, dl_mail: v('rm-mail').checked, dl_web: v('rm-web').checked,
+    dl_chats: v('rm-chat').checked, dl_other: v('rm-other').checked, dl_spoken: v('rm-spoken').checked,
+    dl_hourly_cap: parseInt(v('rm-cap').value, 10),
+    dl_ignore: v('rm-ignore').value.split('\n').map(x => x.trim()).filter(Boolean),
+    remind_day_before: v('rm-daybefore').checked, remind_on_day: v('rm-onday').value,
+    min_lead_hours: parseFloat(v('rm-lead').value), quiet_hours: v('rm-quiet').checked,
+    quiet_start: parseInt(v('rm-qs').value, 10), quiet_end: parseInt(v('rm-qe').value, 10),
+    revision_enabled: v('rm-rev').checked, revision_days: v('rm-revdays').value
+  };
+  await api('/api/settings', {method:'POST', body: JSON.stringify(body)});
+  await loadSettings();
+  v('rm-status').textContent = 'Saved. Timing changes apply to open items’ upcoming reminders too.';
+}
 function aiBody() {
   const b = {
     ai_enabled: document.getElementById('set-ai').checked,
