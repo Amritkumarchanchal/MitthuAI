@@ -138,6 +138,232 @@ enum Story {
         }
     }
 
+    // MARK: - Focus blocks
+
+    struct Block { var kind: String, start: Double, end: Double, secs: Double, interrupt: Double, top: [String: Double] }
+
+    /// One kind held, forgiving peeks elsewhere that add up to under 90 s,
+    /// broken by a five-minute pause.
+    static func focusBlocks(_ evs: [Event]) -> [Block] {
+        var blocks: [Block] = []
+        var cur: Block? = nil
+        for e in evs {
+            if var b = cur, e.start - b.end <= 300 {
+                if e.kind == b.kind {
+                    b.end = e.end; b.secs += e.secs; b.interrupt = 0
+                    b.top[e.label, default: 0] += e.secs
+                    cur = b; continue
+                }
+                b.interrupt += e.secs
+                if b.interrupt < 90 { cur = b; continue }
+                blocks.append(b)
+            } else if let b = cur { blocks.append(b) }
+            cur = Block(kind: e.kind, start: e.start, end: e.end, secs: e.secs, interrupt: 0, top: [e.label: e.secs])
+        }
+        if let b = cur { blocks.append(b) }
+        return blocks
+    }
+
+    // MARK: - Week and month
+
+    /// What one day boils down to, for the week and month views. Past days
+    /// never change, so they are remembered; today is always recomputed.
+    struct DaySum {
+        var date = "", active = 0.0, switches = 0
+        var kinds: [String: Double] = [:]
+        var acts: [String: (kind: String, secs: Double)] = [:]
+        var studyByHour: [Int: Double] = [:]
+        var bestFocus = 0.0, bestFocusKind = "", bestFocusWhat = ""
+        var chat: [String: Int] = [:]       // chat → visits
+    }
+    private static var dayCache: [String: DaySum] = [:]
+    private static let cacheLock = NSLock()
+
+    static func daySum(store: Store, date: String) -> DaySum {
+        let isPast = date < isoToday()
+        if isPast {
+            cacheLock.lock(); defer { cacheLock.unlock() }
+            if let hit = dayCache[date] { return hit }
+        }
+        let (s, e) = bounds(date)
+        let evs = events(store: store, from: s, to: e)
+        var d = DaySum(date: date)
+        let cal = Calendar.current
+        var lastEnd: [String: Double] = [:]
+        for (i, ev) in evs.enumerated() {
+            d.active += ev.secs
+            d.kinds[ev.kind, default: 0] += ev.secs
+            let prev = d.acts[ev.key]
+            d.acts[ev.key] = (ev.kind, (prev?.secs ?? 0) + ev.secs)
+            if i > 0 && evs[i - 1].key != ev.key { d.switches += 1 }
+            if ev.kind == "study" {
+                d.studyByHour[cal.component(.hour, from: Date(timeIntervalSince1970: ev.start)), default: 0] += ev.secs
+            }
+            if ev.kind == "chat" {
+                if ev.start - (lastEnd[ev.label] ?? -1e12) > 60 { d.chat[ev.label, default: 0] += 1 }
+                lastEnd[ev.label] = ev.end
+            }
+        }
+        // Labels are keys lowercased; keep a readable one.
+        var pretty: [String: (kind: String, secs: Double)] = [:]
+        for ev in evs where pretty[ev.label] == nil { pretty[ev.label] = d.acts[ev.key] }
+        d.acts = pretty
+        if let b = focusBlocks(evs).filter({ ["study", "build", "work"].contains($0.kind) }).max(by: { $0.secs < $1.secs }) {
+            d.bestFocus = b.secs; d.bestFocusKind = b.kind
+            d.bestFocusWhat = b.top.max { $0.value < $1.value }?.key ?? ""
+        }
+        if isPast { cacheLock.lock(); dayCache[date] = d; cacheLock.unlock() }
+        return d
+    }
+
+    /// A week (7 days ending on `date`'s week, Monday first) or a calendar
+    /// month, as numbers and short insights — not paragraphs.
+    static func period(store: Store, date: String, kind period: String) -> [String: Any] {
+        let cal = Calendar.current
+        let anchor = dateFrom(date)
+        var start: Date, days: Int, title: String
+        if period == "month" {
+            let comps = cal.dateComponents([.year, .month], from: anchor)
+            start = cal.date(from: comps)!
+            days = cal.range(of: .day, in: .month, for: start)!.count
+            let f = DateFormatter(); f.dateFormat = "LLLL yyyy"
+            title = f.string(from: start)
+        } else {
+            var c = Calendar(identifier: .gregorian); c.firstWeekday = 2
+            start = c.dateInterval(of: .weekOfYear, for: anchor)!.start
+            days = 7
+            let f = DateFormatter(); f.dateFormat = "d MMM"
+            title = "Week of " + f.string(from: start)
+        }
+        let today = isoToday()
+        func iso(_ d: Date) -> String { isoDay(d) }
+        let dates = (0..<days).map { iso(cal.date(byAdding: .day, value: $0, to: start)!) }
+        let sums = dates.map { $0 <= today ? daySum(store: store, date: $0) : DaySum(date: $0) }
+
+        // The same span just before, for "more or less than last week/month".
+        let prevStart: Date = period == "month" ? cal.date(byAdding: .month, value: -1, to: start)!
+                                                 : cal.date(byAdding: .day, value: -7, to: start)!
+        // Like for like: a span still in progress is compared with the same
+        // number of days of the one before (1–16 Dec against 1–16 Nov), not
+        // with all of it.
+        let fullPrev = period == "month" ? cal.range(of: .day, in: .month, for: prevStart)!.count : 7
+        let elapsed = dates.filter { $0 <= today }.count
+        let prevDays = min(fullPrev, max(elapsed, 1))
+        let prev = (0..<prevDays).map { daySum(store: store, date: iso(cal.date(byAdding: .day, value: $0, to: prevStart)!)) }
+
+        func total(_ list: [DaySum], _ k: String? = nil) -> Double {
+            list.reduce(0) { $0 + (k == nil ? $1.active : ($1.kinds[k!] ?? 0)) }
+        }
+        let activeDays = sums.filter { $0.active >= 1800 }
+        let prevActiveDays = prev.filter { $0.active >= 1800 }
+        var kindTotals: [String: Double] = [:]
+        for d in sums { for (k, v) in d.kinds { kindTotals[k, default: 0] += v } }
+
+        // Top things across the span.
+        var acts: [String: (kind: String, secs: Double, days: Int)] = [:]
+        for d in sums { for (l, a) in d.acts {
+            let p = acts[l]; acts[l] = (a.kind, (p?.secs ?? 0) + a.secs, (p?.days ?? 0) + 1)
+        } }
+        let topActs = acts.sorted { $0.value.secs > $1.value.secs }.prefix(8)
+
+        // Streak of days with at least 30 minutes of study.
+        var bestStreak = 0, run = 0
+        for d in sums where d.date <= today {
+            if (d.kinds["study"] ?? 0) >= 1800 { run += 1; bestStreak = max(bestStreak, run) } else { run = 0 }
+        }
+        var studyByHour: [Int: Double] = [:]
+        for d in sums { for (h, v) in d.studyByHour { studyByHour[h, default: 0] += v } }
+        let bestStudyDay = sums.max { ($0.kinds["study"] ?? 0) < ($1.kinds["study"] ?? 0) }
+        let bestFocus = sums.max { $0.bestFocus < $1.bestFocus }
+        var weekday: [Int: (secs: Double, n: Int)] = [:]
+        for d in activeDays {
+            let w = cal.component(.weekday, from: dateFrom(d.date))
+            let p = weekday[w] ?? (0, 0); weekday[w] = (p.secs + (d.kinds["study"] ?? 0), p.n + 1)
+        }
+        let bestWeekday = weekday.filter { $0.value.n > 0 }.max { $0.value.secs / Double($0.value.n) < $1.value.secs / Double($1.value.n) }
+        var chats: [String: Int] = [:]
+        for d in sums { for (c, v) in d.chat { chats[c, default: 0] += v } }
+        let topChat = chats.max { $0.value < $1.value }
+
+        // Short insights: a number and a few words each.
+        var cards: [[String: Any]] = []
+        func card(_ icon: String, _ value: String, _ label: String, _ delta: Double? = nil, _ tone: String = "info") {
+            var c: [String: Any] = ["icon": icon, "value": value, "label": label, "tone": tone]
+            if let d = delta { c["delta"] = d }
+            cards.append(c)
+        }
+        func change(_ now: Double, _ before: Double) -> Double? {
+            guard before >= 1800 || now >= 1800 else { return nil }
+            guard before > 0 else { return nil }
+            return (now - before) / before
+        }
+        let study = kindTotals["study"] ?? 0
+        let perDay = activeDays.isEmpty ? 0 : total(activeDays) / Double(activeDays.count)
+        let prevPerDay = prevActiveDays.isEmpty ? 0 : total(prevActiveDays) / Double(prevActiveDays.count)
+        card("📚", dur(study), "studied", change(study, total(prev, "study")), study >= 1800 * Double(max(activeDays.count, 1)) ? "good" : "info")
+        card("⏱️", dur(perDay), "on the Mac per active day", change(perDay, prevPerDay))
+        card("🔥", "\(bestStreak) day\(bestStreak == 1 ? "" : "s")", "best study streak (30+ min)", nil, bestStreak >= 3 ? "good" : "info")
+        if let b = bestFocus, b.bestFocus > 0 {
+            card("🎯", dur(b.bestFocus), "longest focus · " + shortDay(b.date), nil, b.bestFocus >= 1500 ? "good" : "warn")
+        }
+        let chat = kindTotals["chat"] ?? 0
+        card("💬", dur(chat), "chatting", change(chat, total(prev, "chat")), chat > study ? "warn" : "info")
+        let fun = kindTotals["fun"] ?? 0
+        if fun >= 600 { card("🎬", dur(fun), "entertainment", change(fun, total(prev, "fun"))) }
+        let tools = (kindTotals["build"] ?? 0) + (kindTotals["plan"] ?? 0)
+        if tools >= 1800 { card("🛠️", dur(tools), "building & tracking tools", change(tools, total(prev, "build") + total(prev, "plan")), tools > study * 1.3 ? "warn" : "info") }
+
+        // Facts that need a sentence, kept to a line each.
+        var facts: [[String: String]] = []
+        if let d = bestStudyDay, (d.kinds["study"] ?? 0) >= 600 {
+            facts.append(["icon": "🏆", "text": "Best study day: \(longDay(d.date)) — \(dur(d.kinds["study"] ?? 0))"])
+        }
+        if let h = studyByHour.max(by: { $0.value < $1.value }), h.value >= 900 {
+            facts.append(["icon": "🕘", "text": "You study best around \(hourName(h.key))"])
+        }
+        if let w = bestWeekday, w.value.secs >= 900 {
+            let names = DateFormatter().weekdaySymbols ?? []
+            facts.append(["icon": "📅", "text": "\(names[w.key - 1])s are your strongest study days"])
+        }
+        if let c = topChat, c.value >= 30 {
+            facts.append(["icon": "💬", "text": "\(c.key) pulled you back \(c.value) times"])
+        }
+        if tools > study * 1.3 && study >= 1800 {
+            facts.append(["icon": "⚖️", "text": "Tools took \(dur(tools)) vs \(dur(study)) of study"])
+        }
+        let zero = sums.filter { $0.date <= today && $0.active >= 1800 && ($0.kinds["study"] ?? 0) < 300 }.count
+        if zero >= 2 { facts.append(["icon": "🕳️", "text": "\(zero) active days with almost no study"]) }
+
+        return [
+            "period": period, "title": title, "start": dates.first!, "end": dates.last!,
+            "kinds": kindsJSON(kindTotals),
+            "days": sums.map { d -> [String: Any] in
+                ["date": d.date, "active": d.active, "kinds": d.kinds, "future": d.date > today,
+                 "focus": d.bestFocus, "switches": d.switches]
+            },
+            "cards": cards, "facts": facts,
+            "study_by_hour": (0..<24).map { studyByHour[$0] ?? 0 },
+            "top": topActs.map { ["label": $0.key, "kind": $0.value.kind, "secs": $0.value.secs, "days": $0.value.days] },
+            "active_days": activeDays.count,
+        ]
+    }
+
+    static func isoToday() -> String { isoDay(Date()) }
+    static func isoDay(_ d: Date) -> String {
+        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"; f.timeZone = TimeZone.current
+        return f.string(from: d)
+    }
+    static func dateFrom(_ s: String) -> Date {
+        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"; f.timeZone = TimeZone.current
+        return f.date(from: s) ?? Date()
+    }
+    private static func shortDay(_ s: String) -> String {
+        let f = DateFormatter(); f.dateFormat = "EEE d MMM"; return f.string(from: dateFrom(s))
+    }
+    private static func longDay(_ s: String) -> String {
+        let f = DateFormatter(); f.dateFormat = "EEEE d MMM"; return f.string(from: dateFrom(s))
+    }
+
     // MARK: - The story
 
     static func build(store: Store, date: String) -> [String: Any] {
@@ -175,23 +401,7 @@ enum Story {
 
         // Focus blocks: one kind held, forgiving peeks elsewhere that add up
         // to under 90 s, broken by a five-minute pause.
-        struct Block { var kind: String, start: Double, end: Double, secs: Double, interrupt: Double, top: [String: Double] }
-        var blocks: [Block] = []
-        var cur: Block? = nil
-        for e in evs {
-            if var b = cur, e.start - b.end <= 300 {
-                if e.kind == b.kind {
-                    b.end = e.end; b.secs += e.secs; b.interrupt = 0
-                    b.top[e.label, default: 0] += e.secs
-                    cur = b; continue
-                }
-                b.interrupt += e.secs
-                if b.interrupt < 90 { cur = b; continue }
-                blocks.append(b)
-            } else if let b = cur { blocks.append(b) }
-            cur = Block(kind: e.kind, start: e.start, end: e.end, secs: e.secs, interrupt: 0, top: [e.label: e.secs])
-        }
-        if let b = cur { blocks.append(b) }
+        let blocks = focusBlocks(evs)
         let deep = blocks.filter { ["study", "build", "work"].contains($0.kind) }.max { $0.secs < $1.secs }
         let longestAny = blocks.max { $0.secs < $1.secs }
 

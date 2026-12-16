@@ -44,6 +44,10 @@ final class Api {
                 "date_order": Config.shared.dateOrder.rawValue,
                 "model_assist": Config.shared.modelAssist,
                 "model_status": ModelAssist.status,
+                "ai_enabled": Config.shared.aiEnabled,
+                "ai_base_url": Config.shared.aiBaseURL,
+                "ai_model": Config.shared.aiModel,
+                "ai_key_set": (Keychain.get("ai_api_key")?.isEmpty == false),
                 "account_paired": AccountPairing.shared.isPaired,
                 "relay_enabled": Config.shared.relayEnabled,
                 "launch_at_login": LoginItem.isEnabled,
@@ -54,9 +58,33 @@ final class Api {
             ]
             return ("200 OK", ct, Api.json(obj), [:])
 
+        case ("POST", "/api/story/ai"):
+            // Only on request, and cached — see AIStory.
+            let body = parseBody(req)
+            let date = body["date"] as? String ?? today()
+            let period = body["period"] as? String ?? "day"
+            let data = period == "day" ? Story.build(store: store, date: date)
+                                       : Story.period(store: store, date: date, kind: period)
+            let r = AIStory.explain(store: store, data: data, period: period, date: date,
+                                    force: body["force"] as? Bool ?? false)
+            return ("200 OK", ct, Api.json(r), [:])
+
+        case ("GET", "/api/story/ai"):
+            // Cached answer only — never calls the model.
+            let date = req.query["date"] ?? today()
+            let period = req.query["period"] ?? "day"
+            return ("200 OK", ct, Api.json(AIStory.cached(store: store, period: period, date: date)), [:])
+
+        case ("POST", "/api/ai/test"):
+            return ("200 OK", ct, Api.json(AIStory.test()), [:])
+
         case ("GET", "/api/story"):
             // The day told as activities, focus blocks and plain conclusions.
             let date = req.query["date"] ?? today()
+            let period = req.query["period"] ?? "day"
+            if period == "week" || period == "month" {
+                return ("200 OK", ct, Api.json(Story.period(store: store, date: date, kind: period)), [:])
+            }
             return ("200 OK", ct, Api.json(Story.build(store: store, date: date)), [:])
 
         case ("GET", "/api/overview"):
@@ -261,6 +289,12 @@ final class Api {
                 Config.shared.dateOrder = o
             }
             if let v = body["model_assist"] as? Bool { Config.shared.modelAssist = v }
+            if let v = body["ai_enabled"] as? Bool { Config.shared.aiEnabled = v }
+            if let v = body["ai_base_url"] as? String { Config.shared.aiBaseURL = v.trimmingCharacters(in: .whitespaces) }
+            if let v = body["ai_model"] as? String { Config.shared.aiModel = v.trimmingCharacters(in: .whitespaces) }
+            if let k = body["ai_api_key"] as? String {
+                Keychain.set("ai_api_key", k.trimmingCharacters(in: .whitespaces))
+            }
             // OpenAI key is sensitive → Keychain, never the DB. "" clears it.
             if let k = body["openai_api_key"] as? String {
                 Keychain.set("openai_api_key", k.trimmingCharacters(in: .whitespaces))

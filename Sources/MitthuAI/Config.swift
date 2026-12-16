@@ -29,6 +29,11 @@ final class Config {
     /// Let Apple's on-device model have a go at deadline lines the parser
     /// can't resolve. Opt-in: it needs macOS 26 with Apple Intelligence.
     var modelAssist = false
+    // AI insights on the Story page, through any OpenAI-compatible server.
+    // Off by default; the key (if any) lives in the Keychain.
+    var aiEnabled = false
+    var aiBaseURL = "http://localhost:11434/v1"   // Ollama's default
+    var aiModel = ""
 
     private weak var store: Store?
 
@@ -49,6 +54,9 @@ final class Config {
         }
         if let v = store.setting("date_order"), let o = DateParse.Order(rawValue: v) { dateOrder = o }
         modelAssist = store.setting("model_assist") == "1"
+        aiEnabled = store.setting("ai_enabled") == "1"
+        if let v = store.setting("ai_base_url"), !v.isEmpty { aiBaseURL = v }
+        aiModel = store.setting("ai_model") ?? ""
         if let raw = store.setting("video_sources"), !raw.isEmpty {
             videoSources = raw.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         }
@@ -73,6 +81,9 @@ final class Config {
         store.setSetting("video_sources", videoSources.joined(separator: "\n"))
         store.setSetting("date_order", dateOrder.rawValue)
         store.setSetting("model_assist", modelAssist ? "1" : "0")
+        store.setSetting("ai_enabled", aiEnabled ? "1" : "0")
+        store.setSetting("ai_base_url", aiBaseURL)
+        store.setSetting("ai_model", aiModel)
     }
 
     func isExcluded(app: String) -> Bool {

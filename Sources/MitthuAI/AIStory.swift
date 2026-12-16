@@ -1,0 +1,236 @@
+import Foundation
+
+/// Optional AI read of a day, week or month, through any OpenAI-compatible
+/// server: OpenAI itself, OpenRouter, Groq, or a local one (Ollama, LM Studio,
+/// llama.cpp) that costs nothing.
+///
+/// Built to spend as little as possible:
+///   • Only when you press the button — never in the background.
+///   • The model never sees raw capture: only a short digest the Story page
+///     already computed (totals, the top activities, the facts). About 400
+///     tokens in, at most ~250 out.
+///   • Answers are kept in the database. A finished day or past week/month is
+///     asked once, ever. Today (or this week/month) is asked again only after
+///     the numbers have really moved, and not more than every 30 minutes.
+enum AIStory {
+
+    struct Settings {
+        var enabled: Bool, baseURL: String, model: String, key: String?
+    }
+
+    static func settings() -> Settings {
+        let c = Config.shared
+        return Settings(enabled: c.aiEnabled, baseURL: c.aiBaseURL, model: c.aiModel,
+                        key: Keychain.get("ai_api_key"))
+    }
+
+    static var isReady: Bool {
+        let s = settings()
+        return s.enabled && !s.baseURL.isEmpty && !s.model.isEmpty
+    }
+
+    // MARK: - The digest
+
+    /// Everything the model is told, as compact plain text.
+    static func digest(_ data: [String: Any], period: String) -> String {
+        func mins(_ v: Any?) -> Int { Int(((v as? Double) ?? 0) / 60) }
+        func clip(_ s: String, _ n: Int = 60) -> String { s.count > n ? String(s.prefix(n)) + "…" : s }
+        var out: [String] = []
+        let kinds = (data["kinds"] as? [[String: Any]] ?? []).filter { mins($0["secs"]) > 0 }
+        let kindLine = kinds.map { "\($0["label"] as? String ?? "?") \(mins($0["secs"]))m" }.joined(separator: ", ")
+        if period == "day" {
+            out.append("Day: \(data["date"] as? String ?? "")")
+            out.append("Summary: \(data["summary"] as? String ?? "")")
+            out.append("Time by kind: \(kindLine)")
+            out.append("Top activities (what · kind · minutes · visits):")
+            for a in (data["activities"] as? [[String: Any]] ?? []).prefix(12) where mins(a["secs"]) >= 2 {
+                out.append("- \(clip(a["label"] as? String ?? "")) · \(a["kind"] as? String ?? "") · \(mins(a["secs"])) · \(a["visits"] as? Int ?? 1)")
+            }
+            let ins = (data["insights"] as? [[String: Any]] ?? []).compactMap { $0["text"] as? String }
+            if !ins.isEmpty { out.append("Facts already shown: " + ins.prefix(5).joined(separator: " | ")) }
+        } else {
+            out.append("\(period.capitalized): \(data["title"] as? String ?? ""), \(data["active_days"] as? Int ?? 0) active days")
+            out.append("Time by kind: \(kindLine)")
+            let cards = (data["cards"] as? [[String: Any]] ?? []).map { c -> String in
+                var s = "\(c["label"] as? String ?? "") \(c["value"] as? String ?? "")"
+                if let d = c["delta"] as? Double { s += " (\(d >= 0 ? "+" : "")\(Int(d * 100))% vs previous)" }
+                return s
+            }
+            out.append("Numbers: " + cards.joined(separator: "; "))
+            out.append("Top activities (what · kind · minutes · days):")
+            for t in (data["top"] as? [[String: Any]] ?? []).prefix(8) {
+                out.append("- \(clip(t["label"] as? String ?? "")) · \(t["kind"] as? String ?? "") · \(mins(t["secs"])) · \(t["days"] as? Int ?? 0)")
+            }
+            let days = (data["days"] as? [[String: Any]] ?? []).filter { ($0["future"] as? Bool) != true }
+            out.append("Per day, study/total minutes: " + days.map {
+                let k = $0["kinds"] as? [String: Double] ?? [:]
+                return "\(String(($0["date"] as? String ?? "").suffix(2))):\(Int((k["study"] ?? 0) / 60))/\(mins($0["active"]))"
+            }.joined(separator: " "))
+            let facts = (data["facts"] as? [[String: Any]] ?? []).compactMap { $0["text"] as? String }
+            if !facts.isEmpty { out.append("Facts already shown: " + facts.joined(separator: " | ")) }
+        }
+        return out.joined(separator: "\n")
+    }
+
+    private static let system = """
+    You read a student's computer-activity summary and give sharp, honest insights. \
+    The data comes from window titles, so be careful: say what the numbers show, \
+    never invent activities. Don't repeat the facts already shown — add what they miss: \
+    patterns, causes, trade-offs, one concrete next step. \
+    Reply with JSON only: {"headline": "max 10 words", \
+    "insights": [{"icon": "one emoji", "text": "max 18 words"}], "next": "one concrete step, max 16 words"}. \
+    2 to 4 insights. Plain words, no fluff, no praise padding.
+    """
+
+    // MARK: - Asking, with a cache
+
+    /// Returns the cached answer when it still fits, otherwise asks once.
+    /// `force` re-asks even if cached (the "↻" button).
+    static func explain(store: Store, data: [String: Any], period: String, date: String,
+                        force: Bool) -> [String: Any] {
+        guard isReady else { return ["error": "AI is off. Turn it on in Settings → AI insights."] }
+        let s = settings()
+        let text = digest(data, period: period)
+        let key = "ai_story:\(period):\(periodKey(data, period: period, date: date))"
+        let sum = checksum(text)
+        let now = Date().timeIntervalSince1970
+        let live = isLive(data, period: period, date: date)
+
+        if !force, let raw = store.setting(key), let c = parse(raw) {
+            let sameData = (c["sum"] as? String) == sum
+            let age = now - ((c["at"] as? Double) ?? 0)
+            // Finished spans never change; live ones are reused while the
+            // numbers are the same or the answer is under 30 minutes old.
+            if !live || sameData || age < 30 * 60 {
+                var r = c; r["cached"] = true; return r
+            }
+        }
+
+        let result = ask(s, user: text)
+        guard var answer = result.answer else { return ["error": result.error ?? "No answer."] }
+        answer["at"] = now
+        answer["sum"] = sum
+        answer["model"] = s.model
+        if let u = result.usage { answer["tokens"] = u }
+        if let json = try? JSONSerialization.data(withJSONObject: answer),
+           let str = String(data: json, encoding: .utf8) {
+            store.setSetting(key, str)
+        }
+        answer["cached"] = false
+        return answer
+    }
+
+    /// What's already saved for this span, so the page can show it without
+    /// asking. Week and month answers are keyed by the span's first day.
+    static func cached(store: Store, period: String, date: String) -> [String: Any] {
+        var start = date
+        if period != "day" {
+            let cal = Calendar.current, d = Story.dateFrom(date)
+            if period == "month" {
+                start = Story.isoDay(cal.date(from: cal.dateComponents([.year, .month], from: d))!)
+            } else {
+                var c = Calendar(identifier: .gregorian); c.firstWeekday = 2
+                start = Story.isoDay(c.dateInterval(of: .weekOfYear, for: d)!.start)
+            }
+        }
+        var r: [String: Any] = ["ready": isReady]
+        if let raw = store.setting("ai_story:\(period):\(start)"), let c = parse(raw) {
+            r["answer"] = c
+        }
+        return r
+    }
+
+    private static func periodKey(_ data: [String: Any], period: String, date: String) -> String {
+        period == "day" ? date : (data["start"] as? String ?? date)
+    }
+
+    private static func isLive(_ data: [String: Any], period: String, date: String) -> Bool {
+        let today = Story.isoToday()
+        if period == "day" { return date >= today }
+        return (data["end"] as? String ?? today) >= today
+    }
+
+    private static func checksum(_ s: String) -> String {
+        var h: UInt64 = 1469598103934665603          // FNV-1a
+        for b in s.utf8 { h = (h ^ UInt64(b)) &* 1099511628211 }
+        return String(h, radix: 36)
+    }
+
+    private static func parse(_ raw: String) -> [String: Any]? {
+        guard let d = raw.data(using: .utf8) else { return nil }
+        return (try? JSONSerialization.jsonObject(with: d)) as? [String: Any]
+    }
+
+    /// One chat-completions call. Works with any server that speaks the
+    /// OpenAI API at `<base>/chat/completions`.
+    static func ask(_ s: Settings, user: String, maxTokens: Int = 300)
+        -> (answer: [String: Any]?, usage: Int?, error: String?) {
+        var base = s.baseURL.trimmingCharacters(in: .whitespaces)
+        while base.hasSuffix("/") { base.removeLast() }
+        if base.hasSuffix("/chat/completions") { base = String(base.dropLast("/chat/completions".count)) }
+        guard let url = URL(string: base + "/chat/completions") else { return (nil, nil, "That base URL isn't valid.") }
+        var req = URLRequest(url: url, timeoutInterval: 90)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if let k = s.key, !k.isEmpty { req.setValue("Bearer \(k)", forHTTPHeaderField: "Authorization") }
+        let body: [String: Any] = [
+            "model": s.model,
+            "temperature": 0.3,
+            "max_tokens": maxTokens,
+            "messages": [["role": "system", "content": system], ["role": "user", "content": user]]
+        ]
+        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+
+        let sem = DispatchSemaphore(value: 0)
+        var out: (answer: [String: Any]?, usage: Int?, error: String?) = (nil, nil, nil)
+        URLSession.shared.dataTask(with: req) { data, resp, err in
+            defer { sem.signal() }
+            if let err = err { out.error = "Couldn't reach \(url.host ?? "the server"): \(err.localizedDescription)"; return }
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            guard let data = data,
+                  let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+                out.error = "The server answered \(code) with something that isn't JSON."; return
+            }
+            if code >= 400 {
+                let msg = ((obj["error"] as? [String: Any])?["message"] as? String) ?? (obj["error"] as? String) ?? "HTTP \(code)"
+                out.error = "The server said: \(msg)"; return
+            }
+            out.usage = (obj["usage"] as? [String: Any])?["total_tokens"] as? Int
+            let content = (((obj["choices"] as? [[String: Any]])?.first?["message"] as? [String: Any])?["content"] as? String) ?? ""
+            if let parsed = extractJSON(content) { out.answer = parsed }
+            else { out.error = "The model didn't reply in the expected format. Try a larger model." }
+        }.resume()
+        sem.wait()
+        return out
+    }
+
+    /// Models wrap JSON in prose or ```json fences, and reasoning models put
+    /// <think>…</think> first; take the outermost {...}.
+    static func extractJSON(_ s: String) -> [String: Any]? {
+        var t = s
+        if let r = t.range(of: "</think>") { t = String(t[r.upperBound...]) }
+        guard let a = t.firstIndex(of: "{"), let b = t.lastIndex(of: "}"), a < b else { return nil }
+        guard let obj = parse(String(t[a...b])) else { return nil }
+        var clean: [String: Any] = [:]
+        if let h = obj["headline"] as? String { clean["headline"] = String(h.prefix(120)) }
+        if let n = obj["next"] as? String { clean["next"] = String(n.prefix(200)) }
+        let ins = (obj["insights"] as? [Any] ?? []).compactMap { i -> [String: String]? in
+            if let d = i as? [String: Any], let text = d["text"] as? String {
+                return ["icon": String((d["icon"] as? String ?? "•").prefix(4)), "text": String(text.prefix(240))]
+            }
+            if let text = i as? String { return ["icon": "•", "text": String(text.prefix(240))] }
+            return nil
+        }
+        clean["insights"] = Array(ins.prefix(5))
+        return clean["headline"] == nil && ins.isEmpty ? nil : clean
+    }
+
+    /// Settings → "Test": the smallest possible request.
+    static func test() -> [String: Any] {
+        let s = settings()
+        guard !s.baseURL.isEmpty, !s.model.isEmpty else { return ["ok": false, "error": "Fill in the base URL and model first."] }
+        let r = ask(s, user: "Day: test\nTime by kind: Studying 60m\nReply with the JSON.", maxTokens: 120)
+        if r.answer != nil { return ["ok": true, "tokens": r.usage ?? 0] }
+        return ["ok": false, "error": r.error ?? "No answer."]
+    }
+}

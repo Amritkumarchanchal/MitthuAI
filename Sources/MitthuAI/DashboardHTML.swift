@@ -88,9 +88,42 @@ enum DashboardHTML {
   .st-nav { display:flex; align-items:center; gap:10px; margin-bottom:16px; }
   .st-nav .day { font-size:18px; font-weight:600; min-width:220px; text-align:center; }
   .st-nav .btn { font-size:18px; padding:6px 14px; }
-  #view-story .wrap { transition: transform .18s ease, opacity .18s ease; }
-  #view-story .wrap.slide-l { transform: translateX(-40px); opacity:0; }
-  #view-story .wrap.slide-r { transform: translateX(40px); opacity:0; }
+  #view-story .wrap { will-change: transform; }
+  .seg { display:inline-flex; background:var(--panel2); border:1px solid var(--line); border-radius:10px; padding:2px; }
+  .seg button { background:none; border:0; color:var(--dim); font:inherit; font-size:13px; padding:5px 12px; border-radius:8px; cursor:pointer; }
+  .seg button.on { background:var(--panel); color:var(--text); box-shadow:0 0 0 1px var(--line); }
+  .st-cards, .st-cards { display:grid; grid-template-columns:repeat(auto-fill, minmax(170px, 1fr)); gap:12px; }
+  .sp-card { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:14px 16px; }
+  .sp-card .ic { font-size:18px; }
+  .sp-card .v { font-size:24px; font-weight:650; margin-top:4px; letter-spacing:-.01em; }
+  .sp-card .l { color:var(--dim); font-size:12.5px; }
+  .sp-card .dl { display:block; font-size:11.5px; color:var(--dim); margin-top:6px; }
+  .sp-card.good { box-shadow: inset 0 3px 0 var(--accent2); }
+  .sp-card.warn { box-shadow: inset 0 3px 0 var(--warn); }
+  .sp-cols { display:flex; gap:4px; align-items:stretch; height:190px; margin-top:12px; }
+  .sp-cols .col { flex:1; display:flex; flex-direction:column; justify-content:flex-end; cursor:pointer; min-width:0; }
+  .sp-cols .col.future { cursor:default; opacity:.35; }
+  .sp-cols .col:hover .stack { filter:brightness(1.15); }
+  .sp-cols .stack { display:flex; flex-direction:column-reverse; gap:2px; min-height:2px; }
+  .sp-cols .stack span { display:block; border-radius:2px; min-height:2px; }
+  .sp-cols .stack span:last-child { border-radius:4px 4px 2px 2px; }
+  .sp-cols .lab { font-size:10.5px; color:var(--dim); text-align:center; margin-top:5px; white-space:nowrap; overflow:hidden; height:14px; }
+  .sp-trow { display:grid; grid-template-columns: minmax(0,1.3fr) 1fr auto; gap:10px; align-items:center; padding:5px 0; font-size:13px; }
+  .sp-trow .nm { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .sp-trow .tr { height:8px; background:var(--panel2); border-radius:4px; overflow:hidden; }
+  .sp-trow .tr span { display:block; height:100%; border-radius:4px; }
+  .sp-trow .tv { white-space:nowrap; } .sp-trow .tv span { color:var(--dim); font-size:12px; }
+  .sp-hours { display:flex; gap:2px; align-items:flex-end; height:70px; }
+  .sp-hours span { flex:1; background:#338ced; border-radius:3px 3px 1px 1px; }
+  .sp-hlabels { display:flex; font-size:10.5px; color:var(--dim); margin-top:4px; } .sp-hlabels span { flex:6; }
+  .sp-facts { list-style:none; display:grid; gap:8px; font-size:13.5px; }
+  .sp-facts li { display:flex; gap:10px; }
+  .st-ai { margin-top:16px; border-color: rgba(152,135,239,.45); }
+  .ai-ask { display:flex; justify-content:space-between; align-items:center; gap:12px; }
+  .ai-h { font-size:17px; margin:8px 0 10px; }
+  .ai-next { margin-top:10px; font-size:13.5px; padding-top:10px; border-top:1px solid var(--line); }
+  .ai-grid { display:grid; grid-template-columns: 1.3fr 1fr 1fr; gap:10px; margin-top:10px; }
+  .ai-grid label { display:flex; flex-direction:column; gap:4px; font-size:12.5px; color:var(--dim); }
   .st-head h2 { font-size:22px; line-height:1.3; margin-bottom:6px; }
   .st-head p { color:var(--dim); font-size:14.5px; }
   .st-bar { display:flex; gap:2px; height:14px; margin:14px 0 8px; }
@@ -239,40 +272,78 @@ enum DashboardHTML {
 
 <div id="view-story" class="hidden">
   <div class="st-nav">
-    <button class="btn ghost" title="Previous day (←)" onclick="storyShift(-1)">&larr;</button>
+    <div class="seg" role="tablist">
+      <button id="st-m-day" class="on" onclick="stSetMode('day')">Day</button>
+      <button id="st-m-week" onclick="stSetMode('week')">Week</button>
+      <button id="st-m-month" onclick="stSetMode('month')">Month</button>
+    </div>
+    <button class="btn ghost" title="Previous (←)" onclick="stShift(-1)">&larr;</button>
     <div class="day" id="st-day">–</div>
-    <button class="btn ghost" title="Next day (→)" id="st-next" onclick="storyShift(1)">&rarr;</button>
-    <input type="date" id="st-pick" style="max-width:170px" onchange="loadStory(this.value)">
-    <button class="btn ghost small" onclick="loadStory(todayStr())">Today</button>
-    <span class="hint" style="margin-left:auto">Swipe or use ← → to move between days</span>
+    <button class="btn ghost" title="Next (→)" id="st-next" onclick="stShift(1)">&rarr;</button>
+    <input type="date" id="st-pick" style="max-width:170px" onchange="stJump(this.value)">
+    <button class="btn ghost small" onclick="stJump(todayStr())">Today</button>
+    <span class="hint" style="margin-left:auto">Swipe or ← → to move</span>
   </div>
   <div class="wrap" id="st-wrap">
-    <div class="card st-head">
-      <h2 id="st-headline">–</h2>
-      <p id="st-summary"></p>
-      <div class="st-bar" id="st-bar" role="img" aria-label="Time by kind of activity"></div>
-      <div class="st-legend" id="st-legend"></div>
-    </div>
-    <div class="card" style="margin-top:16px">
-      <div class="k" style="margin-bottom:4px">Your day, ten minutes at a time</div>
-      <div class="st-strip" id="st-strip"></div>
-      <div class="st-hours" id="st-hours"></div>
-    </div>
-    <div class="st-grid">
-      <div class="card">
-        <div class="k" style="margin-bottom:8px">What you did</div>
-        <table class="st-table">
-          <thead><tr><th>What</th><th>Kind</th><th>Time</th><th>When</th></tr></thead>
-          <tbody id="st-acts"></tbody>
-        </table>
-        <button class="btn ghost small" id="st-more" style="margin-top:10px" onclick="storyAll=!storyAll;renderStory()">Show more</button>
+    <!-- Day -->
+    <div id="st-dayview">
+      <div class="card st-head">
+        <h2 id="st-headline">–</h2>
+        <p id="st-summary"></p>
+        <div class="st-bar" id="st-bar" role="img" aria-label="Time by kind of activity"></div>
+        <div class="st-legend" id="st-legend"></div>
       </div>
-      <div>
+      <div class="card st-ai hidden" id="st-ai-day"></div>
+      <div class="card" style="margin-top:16px">
+        <div class="k" style="margin-bottom:4px">Your day, ten minutes at a time</div>
+        <div class="st-strip" id="st-strip"></div>
+        <div class="st-hours" id="st-hours"></div>
+      </div>
+      <div class="st-grid">
         <div class="card">
-          <div class="k" style="margin-bottom:8px">What it says about your day</div>
-          <ul class="st-ins" id="st-ins"></ul>
+          <div class="k" style="margin-bottom:8px">What you did</div>
+          <table class="st-table">
+            <thead><tr><th>What</th><th>Kind</th><th>Time</th><th>When</th></tr></thead>
+            <tbody id="st-acts"></tbody>
+          </table>
+          <button class="btn ghost small" id="st-more" style="margin-top:10px" onclick="storyAll=!storyAll;renderStory()">Show more</button>
         </div>
-        <div class="card st-tip" style="margin-top:16px"><b>Try tomorrow:</b> <span id="st-tip"></span></div>
+        <div>
+          <div class="card">
+            <div class="k" style="margin-bottom:8px">What it says about your day</div>
+            <ul class="st-ins" id="st-ins"></ul>
+          </div>
+          <div class="card st-tip" style="margin-top:16px"><b>Try tomorrow:</b> <span id="st-tip"></span></div>
+        </div>
+      </div>
+    </div>
+    <!-- Week / Month -->
+    <div id="st-periodview" class="hidden">
+      <div class="st-cards" id="sp-cards"></div>
+      <div class="card st-ai hidden" id="st-ai-period"></div>
+      <div class="card" style="margin-top:16px">
+        <div class="row" style="justify-content:space-between;align-items:baseline">
+          <div class="k">Each day, by kind</div><span class="hint">Click a day to open its story</span>
+        </div>
+        <div class="sp-cols" id="sp-cols" role="img" aria-label="Time per day by kind of activity"></div>
+        <div class="st-legend" id="sp-legend" style="margin-top:10px"></div>
+      </div>
+      <div class="st-grid">
+        <div class="card">
+          <div class="k" style="margin-bottom:10px">Where the time went</div>
+          <div id="sp-top"></div>
+        </div>
+        <div>
+          <div class="card">
+            <div class="k" style="margin-bottom:8px">When you study</div>
+            <div class="sp-hours" id="sp-hours" role="img" aria-label="Study minutes by hour of day"></div>
+            <div class="sp-hlabels"><span>12 AM</span><span>6 AM</span><span>12 PM</span><span>6 PM</span><span></span></div>
+          </div>
+          <div class="card" style="margin-top:16px">
+            <div class="k" style="margin-bottom:8px">Worth knowing</div>
+            <ul class="sp-facts" id="sp-facts"></ul>
+          </div>
+        </div>
       </div>
     </div>
   </div>
@@ -423,6 +494,27 @@ enum DashboardHTML {
     <div class="toggle-row"><div><b>Open MitthuAI at login</b><div class="hint">macOS starts MitthuAI automatically after every login or restart, so tracking is never silently off. Appears in System Settings → General → Login Items.</div></div><input type="checkbox" id="set-login" onchange="saveSettings()"></div>
   </div>
   <div class="section">
+    <h2>AI insights (optional)</h2>
+    <p class="hint" style="margin-bottom:10px">Adds an “AI read” to the Story page through any OpenAI-compatible server — a free local one (Ollama, LM Studio) or a hosted one (OpenAI, OpenRouter, Groq). It's sent only a short summary the Story page already computed (about 400 tokens, never your screen text), only when you press the button, and each finished day, week or month is asked once and then kept.</p>
+    <div class="toggle-row"><div><b>Use AI on the Story page</b></div><input type="checkbox" id="set-ai" onchange="saveAI()"></div>
+    <div class="ai-grid">
+      <label>Base URL<input type="text" id="set-ai-url" placeholder="http://localhost:11434/v1"></label>
+      <label>Model<input type="text" id="set-ai-model" placeholder="e.g. llama3.2, gpt-4o-mini"></label>
+      <label>API key <span class="hint">(not needed for local)</span><input type="password" id="set-ai-key" placeholder="leave blank to keep the saved one" autocomplete="off"></label>
+    </div>
+    <div class="row" style="margin-top:10px;flex-wrap:wrap;gap:8px">
+      <button class="btn" onclick="saveAI()">Save</button>
+      <button class="btn ghost" onclick="testAI()">Test</button>
+      <button class="btn ghost small" onclick="aiPreset('http://localhost:11434/v1')">Ollama</button>
+      <button class="btn ghost small" onclick="aiPreset('http://localhost:1234/v1')">LM Studio</button>
+      <button class="btn ghost small" onclick="aiPreset('https://api.openai.com/v1','gpt-4o-mini')">OpenAI</button>
+      <button class="btn ghost small" onclick="aiPreset('https://openrouter.ai/api/v1')">OpenRouter</button>
+      <button class="btn ghost small" onclick="aiPreset('https://api.groq.com/openai/v1')">Groq</button>
+      <button class="btn ghost small" onclick="clearAIKey()">Forget key</button>
+    </div>
+    <p class="hint" id="ai-status" style="margin-top:6px">&nbsp;</p>
+  </div>
+  <div class="section">
     <h2>Search quality (embeddings)</h2>
     <p class="hint" style="margin-bottom:10px">Active model: <span id="emb-model" class="chip">–</span></p>
     <div class="toggle-row"><div><b>Turbo accuracy (bring your own OpenAI key)</b><div class="hint">Uses OpenAI text-embedding-3-small for higher-accuracy, multilingual search. Sends captured text to OpenAI — opt-in. Your key is stored in the macOS Keychain, never in the database, and you're billed by OpenAI directly.</div></div><input type="checkbox" id="set-turbo" onchange="saveSettings()"></div>
@@ -533,32 +625,65 @@ function show(tab) {
   if (tab === 'settings') loadSettings();
 }
 
-// ---- Story: the day as activities -------------------------------------
-let storyDate = null, storyData = null, storyAll = false, storyBusy = false;
+// ---- Story: day, week and month ----------------------------------------
+let stMode = 'day', storyDate = null, storyData = null, storyAll = false, periodData = null, stSeq = 0;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+function hm(ts) { return new Date(ts*1000).toLocaleTimeString([], {hour:'numeric', minute:'2-digit'}); }
+function dOf(s) { return new Date(s + 'T12:00:00'); }
 function storyDayName(d) {
-  const dt = new Date(d + 'T12:00:00'), t = todayStr(), y = new Date(); y.setDate(y.getDate() - 1);
-  const name = dt.toLocaleDateString(undefined, {weekday:'long', day:'numeric', month:'short'});
+  const t = todayStr(), y = new Date(); y.setDate(y.getDate() - 1);
+  const name = dOf(d).toLocaleDateString(undefined, {weekday:'long', day:'numeric', month:'short'});
   return d === t ? 'Today · ' + name : d === todayStr(y) ? 'Yesterday · ' + name : name;
 }
-function hm(ts) { return new Date(ts*1000).toLocaleTimeString([], {hour:'numeric', minute:'2-digit'}); }
-async function loadStory(d, dir) {
-  if (d > todayStr()) return;
+function loadStory(d) { stJump(d || storyDate || todayStr()); }
+function stSetMode(m) {
+  stMode = m;
+  ['day','week','month'].forEach(x => document.getElementById('st-m-' + x).classList.toggle('on', x === m));
+  stGo(storyDate || todayStr(), 0);
+}
+function stJump(d) { stGo(d > todayStr() ? todayStr() : d, 0); }
+function stShift(n) {
+  const dt = dOf(storyDate || todayStr());
+  if (stMode === 'day') dt.setDate(dt.getDate() + n);
+  else if (stMode === 'week') dt.setDate(dt.getDate() + 7 * n);
+  else { dt.setDate(1); dt.setMonth(dt.getMonth() + n); }
+  const d = todayStr(dt);
+  if (n > 0 && stPeriodStart(d) > todayStr()) return;
+  stGo(d > todayStr() ? todayStr() : d, n);
+}
+function stPeriodStart(d) {
+  const dt = dOf(d);
+  if (stMode === 'week') { const wd = (dt.getDay() + 6) % 7; dt.setDate(dt.getDate() - wd); }
+  if (stMode === 'month') dt.setDate(1);
+  return todayStr(dt);
+}
+// Going forward the old page leaves to the left and the new one comes in
+// from the right; going back, the other way round — like turning pages.
+async function stGo(d, dir) {
+  const seq = ++stSeq;
   storyDate = d; storyAll = false;
   document.getElementById('st-pick').value = d;
-  document.getElementById('st-day').textContent = storyDayName(d);
-  document.getElementById('st-next').disabled = d >= todayStr();
   const wrap = document.getElementById('st-wrap');
-  if (dir) wrap.classList.add(dir > 0 ? 'slide-l' : 'slide-r');
-  try { storyData = await api('/api/story?date=' + d); } catch (e) { storyData = null; }
-  if (storyDate !== d) return;            // a newer day was asked for meanwhile
-  renderStory();
-  wrap.classList.remove('slide-l', 'slide-r');
+  const out = dir > 0 ? -60 : 60;
+  if (dir) { wrap.style.transition = 'transform .16s ease, opacity .16s ease'; wrap.style.transform = 'translateX(' + out + 'px)'; wrap.style.opacity = '0'; }
+  const url = '/api/story?date=' + d + (stMode === 'day' ? '' : '&period=' + stMode);
+  let data = null;
+  try { [data] = await Promise.all([api(url), dir ? sleep(160) : null]); } catch (e) { data = null; }
+  if (seq !== stSeq) return;              // a newer page was asked for meanwhile
+  document.getElementById('st-dayview').classList.toggle('hidden', stMode !== 'day');
+  document.getElementById('st-periodview').classList.toggle('hidden', stMode === 'day');
+  if (stMode === 'day') { storyData = data; renderStory(); document.getElementById('st-day').textContent = storyDayName(d); }
+  else { periodData = data; renderPeriod(); document.getElementById('st-day').textContent = data ? data.title : '–'; }
+  const nextStart = (() => { const t = dOf(d); if (stMode === 'day') t.setDate(t.getDate() + 1); else if (stMode === 'week') t.setDate(t.getDate() + 7); else { t.setDate(1); t.setMonth(t.getMonth() + 1); } return stPeriodStart(todayStr(t)); })();
+  document.getElementById('st-next').disabled = nextStart > todayStr();
+  aiReset();
+  if (dir) {
+    wrap.style.transition = 'none'; wrap.style.transform = 'translateX(' + (-out) + 'px)';
+    void wrap.offsetWidth;
+    wrap.style.transition = 'transform .2s ease, opacity .2s ease'; wrap.style.transform = 'translateX(0)'; wrap.style.opacity = '1';
+  }
 }
-function storyShift(n) {
-  const dt = new Date((storyDate || todayStr()) + 'T12:00:00');
-  dt.setDate(dt.getDate() + n);
-  loadStory(todayStr(dt), n);
-}
+function kindMap(list) { const K = {}; list.forEach(k => K[k.id] = k); return K; }
 function renderStory() {
   const s = storyData;
   const $ = id => document.getElementById(id);
@@ -568,16 +693,14 @@ function renderStory() {
     $('st-more').style.display = 'none';
     return;
   }
-  const K = {}; s.kinds.forEach(k => K[k.id] = k);
+  const K = kindMap(s.kinds);
   $('st-headline').textContent = s.headline;
   $('st-summary').textContent = s.summary;
-  // Share of the day by kind: one stacked bar, 2px gaps, legend with minutes.
   const shown = s.kinds.filter(k => k.secs >= 60);
   $('st-bar').innerHTML = shown.map(k =>
     '<span style="flex:' + k.secs + ';background:' + k.color + '" title="' + esc(k.label) + ': ' + fmtDur(k.secs) + '"></span>').join('');
   $('st-legend').innerHTML = shown.slice().sort((a,b) => b.secs - a.secs).map(k =>
     '<span><i style="background:' + k.color + '"></i>' + esc(k.label) + '<b>' + fmtDur(k.secs) + '</b></span>').join('');
-  // Ten-minute strip.
   $('st-strip').innerHTML = s.slots.map(x => {
     const k = K[x.kind];
     const tip = hm(x.ts) + (k ? ' — ' + k.label : x.secs > 0 ? ' — a little of everything' : ' — away');
@@ -586,17 +709,14 @@ function renderStory() {
   const hours = [];
   for (let i = 0; i < s.slots.length; i += 6) hours.push('<span>' + new Date(s.slots[i].ts*1000).toLocaleTimeString([], {hour:'numeric'}) + '</span>');
   $('st-hours').innerHTML = hours.join('');
-  // Activities.
   const acts = s.activities.filter(a => a.secs >= 60);
   const list = storyAll ? acts : acts.slice(0, 10);
   $('st-acts').innerHTML = list.map(a => {
     const k = K[a.kind] || K.other;
-    const span = (a.last - a.first) < 1800 ? hm(a.first) + ' – ' + hm(a.last) : hm(a.first) + ' – ' + hm(a.last);
-    const visits = a.visits > 1 ? a.visits + ' visits' : 'one go';
     return '<tr><td><div class="what">' + esc(a.label) + '</div><div class="sub">' + esc(a.app) + '</div></td>' +
       '<td><span class="st-kind"><i style="background:' + k.color + '"></i>' + esc(k.label) + '</span></td>' +
       '<td class="num">' + fmtDur(a.secs) + '</td>' +
-      '<td class="num">' + span + '<div class="sub">' + visits + '</div></td></tr>';
+      '<td class="num">' + hm(a.first) + ' – ' + hm(a.last) + '<div class="sub">' + (a.visits > 1 ? a.visits + ' visits' : 'one go') + '</div></td></tr>';
   }).join('');
   $('st-more').style.display = acts.length > 10 ? '' : 'none';
   $('st-more').textContent = storyAll ? 'Show fewer' : 'Show all ' + acts.length;
@@ -604,12 +724,58 @@ function renderStory() {
     '<li class="' + esc(i.tone) + '"><span>' + esc(i.icon) + '</span><span>' + esc(i.text) + '</span></li>').join('');
   $('st-tip').textContent = s.tip;
 }
-// Arrow keys and a two-finger swipe move between days while Story is open.
+function renderPeriod() {
+  const p = periodData, $ = id => document.getElementById(id);
+  if (!p) { $('sp-cards').innerHTML = '<div class="card">Could not load this period.</div>'; return; }
+  const K = kindMap(p.kinds);
+  // Insight cards: a number, a few words, and the change vs the span before.
+  $('sp-cards').innerHTML = p.cards.map(c => {
+    let delta = '';
+    if (c.delta !== undefined && isFinite(c.delta)) {
+      const pct = Math.round(c.delta * 100);
+      delta = '<span class="dl">' + (pct >= 0 ? '▲ ' : '▼ ') + Math.abs(pct) + '% vs last ' + (p.period === 'month' ? 'month' : 'week') + '</span>';
+    }
+    return '<div class="sp-card ' + esc(c.tone) + '"><div class="ic">' + esc(c.icon) + '</div><div class="v">' + esc(c.value) + '</div>' +
+      '<div class="l">' + esc(c.label) + '</div>' + delta + '</div>';
+  }).join('');
+  // Stacked column per day.
+  const max = Math.max(1, ...p.days.map(d => d.active));
+  const order = p.kinds.map(k => k.id);
+  $('sp-cols').innerHTML = p.days.map((d, i) => {
+    const dt = dOf(d.date);
+    const lab = p.period === 'week' ? dt.toLocaleDateString(undefined, {weekday:'short'}) + ' ' + dt.getDate()
+                                    : String(dt.getDate());
+    const showLab = p.period === 'week' || i === 0 || (i + 1) % 5 === 0;
+    const segs = order.filter(k => (d.kinds[k] || 0) >= 60).map(k =>
+      '<span style="flex:' + d.kinds[k] + ';background:' + K[k].color + '"></span>').join('');
+    const tip = dt.toLocaleDateString(undefined, {weekday:'short', day:'numeric', month:'short'}) + ' — ' +
+      (d.future ? 'not yet' : fmtDur(d.active) + order.filter(k => (d.kinds[k] || 0) >= 300).map(k => ' · ' + K[k].label + ' ' + fmtDur(d.kinds[k])).join(''));
+    return '<div class="col' + (d.future ? ' future' : '') + '" title="' + esc(tip) + '"' + (d.future ? '' : ' onclick="stMode=\'day\';stSetMode(\'day\');stJump(\'' + d.date + '\')"') + '>' +
+      '<div class="stack" style="height:' + (d.active / max * 100) + '%">' + segs + '</div>' +
+      '<div class="lab">' + (showLab ? esc(lab) : '&nbsp;') + '</div></div>';
+  }).join('');
+  $('sp-legend').innerHTML = p.kinds.filter(k => k.secs >= 60).sort((a,b) => b.secs - a.secs).map(k =>
+    '<span><i style="background:' + k.color + '"></i>' + esc(k.label) + '<b>' + fmtDur(k.secs) + '</b></span>').join('');
+  // Top activities as bars.
+  const tmax = Math.max(1, ...p.top.map(t => t.secs));
+  $('sp-top').innerHTML = p.top.map(t => {
+    const k = K[t.kind] || K.other;
+    return '<div class="sp-trow" title="' + esc(t.label) + '"><div class="nm">' + esc(t.label) + '</div>' +
+      '<div class="tr"><span style="width:' + (t.secs / tmax * 100) + '%;background:' + k.color + '"></span></div>' +
+      '<div class="tv">' + fmtDur(t.secs) + '<span> · ' + t.days + 'd</span></div></div>';
+  }).join('') || '<div class="hint">Nothing recorded.</div>';
+  // Study by hour of day.
+  const hmax = Math.max(1, ...p.study_by_hour);
+  $('sp-hours').innerHTML = p.study_by_hour.map((v, h) =>
+    '<span title="' + (h % 12 || 12) + (h < 12 ? ' AM' : ' PM') + ' — ' + fmtDur(v) + ' studied" style="height:' + Math.max(v > 0 ? 6 : 2, v / hmax * 100) + '%' + (v > 0 ? '' : ';opacity:.25') + '"></span>').join('');
+  $('sp-facts').innerHTML = p.facts.map(f => '<li><span>' + esc(f.icon) + '</span>' + esc(f.text) + '</li>').join('') ||
+    '<li class="hint">Not enough data yet.</li>';
+}
 document.addEventListener('keydown', e => {
   if (document.getElementById('view-story').classList.contains('hidden')) return;
   if (['INPUT','TEXTAREA','SELECT'].includes(document.activeElement.tagName)) return;
-  if (e.key === 'ArrowLeft') storyShift(-1);
-  if (e.key === 'ArrowRight') storyShift(1);
+  if (e.key === 'ArrowLeft') stShift(-1);
+  if (e.key === 'ArrowRight') stShift(1);
 });
 (function () {
   let acc = 0, lock = 0, tx = null;
@@ -619,16 +785,60 @@ document.addEventListener('keydown', e => {
     const now = Date.now();
     if (now < lock) { e.preventDefault(); return; }
     acc += e.deltaX;
-    if (Math.abs(acc) > 120) { storyShift(acc > 0 ? 1 : -1); acc = 0; lock = now + 700; }
+    if (Math.abs(acc) > 120) { stShift(acc > 0 ? 1 : -1); acc = 0; lock = now + 700; }
     e.preventDefault();
   }, {passive:false});
   window.addEventListener('touchstart', e => { tx = e.touches[0].clientX; }, {passive:true});
   window.addEventListener('touchend', e => {
     if (tx === null || view().classList.contains('hidden')) return;
     const dx = e.changedTouches[0].clientX - tx; tx = null;
-    if (Math.abs(dx) > 60) storyShift(dx < 0 ? 1 : -1);
+    if (Math.abs(dx) > 60) stShift(dx < 0 ? 1 : -1);
   }, {passive:true});
 })();
+// ---- AI read: only on request, cached by the app -------------------------
+let aiSeq = 0;
+function aiBox() { return document.getElementById(stMode === 'day' ? 'st-ai-day' : 'st-ai-period'); }
+async function aiReset() {
+  ['st-ai-day','st-ai-period'].forEach(id => document.getElementById(id).classList.add('hidden'));
+  const seq = ++aiSeq, d = storyDate, mode = stMode;
+  let r;
+  try { r = await api('/api/story/ai?date=' + d + '&period=' + mode); } catch (e) { return; }
+  if (seq !== aiSeq) return;
+  const box = aiBox();
+  if (r.answer) { aiShow(r.answer, true); return; }
+  if (!r.ready) return;                    // AI is off: no card at all
+  box.classList.remove('hidden');
+  box.innerHTML = '<div class="ai-ask"><div><b>✨ AI read</b><div class="hint">One short request with this ' +
+    (mode === 'day' ? 'day' : mode) + '’s summary — kept afterwards, so it’s paid for once.</div></div>' +
+    '<button class="btn" onclick="aiAsk(false)">Ask AI</button></div>';
+}
+async function aiAsk(force) {
+  const box = aiBox(), seq = ++aiSeq;
+  box.classList.remove('hidden');
+  box.innerHTML = '<div class="ai-ask"><div><b>✨ AI read</b><div class="hint">Thinking…</div></div></div>';
+  let r;
+  try { r = await api('/api/story/ai', {method:'POST', body: JSON.stringify({date: storyDate, period: stMode, force})}); }
+  catch (e) { r = {error: 'Request failed.'}; }
+  if (seq !== aiSeq) return;
+  if (r.error) {
+    box.innerHTML = '<div class="ai-ask"><div><b>✨ AI read</b><div class="hint">' + esc(r.error) + '</div></div>' +
+      '<button class="btn ghost" onclick="aiAsk(false)">Try again</button></div>';
+    return;
+  }
+  aiShow(r, r.cached);
+}
+function aiShow(a, cached) {
+  const box = aiBox();
+  box.classList.remove('hidden');
+  const when = a.at ? new Date(a.at * 1000).toLocaleString([], {day:'numeric', month:'short', hour:'numeric', minute:'2-digit'}) : '';
+  box.innerHTML = '<div class="row" style="justify-content:space-between;align-items:baseline">' +
+    '<div class="k">✨ AI read</div>' +
+    '<span class="hint">' + esc(a.model || '') + (when ? ' · ' + when : '') + (a.tokens ? ' · ' + a.tokens + ' tokens' : '') +
+    ' <button class="btn ghost small" title="Ask again (uses credits)" onclick="aiAsk(true)">↻</button></span></div>' +
+    (a.headline ? '<h3 class="ai-h">' + esc(a.headline) + '</h3>' : '') +
+    '<ul class="st-ins">' + (a.insights || []).map(i => '<li><span>' + esc(i.icon) + '</span><span>' + esc(i.text) + '</span></li>').join('') + '</ul>' +
+    (a.next ? '<div class="ai-next"><b>Next:</b> ' + esc(a.next) + '</div>' : '');
+}
 
 function renderDonut(cats, svgId, legendId) {
   const svg = document.getElementById(svgId || 'donut');
@@ -1373,6 +1583,11 @@ async function loadSettings() {
   document.getElementById('set-excluded').value = s.excluded_apps.join('\n');
   document.getElementById('set-video').value = (s.video_sources || []).join('\n');
   document.getElementById('set-dateorder').value = s.date_order || 'auto';
+  document.getElementById('set-ai').checked = !!s.ai_enabled;
+  document.getElementById('set-ai-url').value = s.ai_base_url || '';
+  document.getElementById('set-ai-model').value = s.ai_model || '';
+  document.getElementById('ai-status').textContent = (s.ai_key_set ? 'A key is saved in Keychain.' : 'No key saved.') +
+    (s.ai_enabled && !s.ai_model ? ' Pick a model to finish.' : '');
   document.getElementById('set-model').checked = !!s.model_assist;
   document.getElementById('model-status').textContent = s.model_status || '–';
   MODEL_READY = !!s.model_assist && s.model_status === 'ready';
@@ -1413,6 +1628,40 @@ async function saveSettings() {
   document.getElementById('set-openai').value = '';
   updateDot(body.paused);
   loadSettings();
+}
+
+function aiBody() {
+  const b = {
+    ai_enabled: document.getElementById('set-ai').checked,
+    ai_base_url: document.getElementById('set-ai-url').value.trim(),
+    ai_model: document.getElementById('set-ai-model').value.trim()
+  };
+  const k = document.getElementById('set-ai-key').value.trim();
+  if (k) b.ai_api_key = k;
+  return b;
+}
+async function saveAI() {
+  await api('/api/settings', {method:'POST', body: JSON.stringify(aiBody())});
+  document.getElementById('set-ai-key').value = '';
+  await loadSettings();
+  document.getElementById('ai-status').textContent = 'Saved. ' + document.getElementById('ai-status').textContent;
+}
+function aiPreset(url, model) {
+  document.getElementById('set-ai-url').value = url;
+  if (model) document.getElementById('set-ai-model').value = model;
+  document.getElementById('set-ai-model').focus();
+}
+async function clearAIKey() {
+  await api('/api/settings', {method:'POST', body: JSON.stringify({ai_api_key: ''})});
+  loadSettings();
+}
+async function testAI() {
+  const st = document.getElementById('ai-status');
+  st.textContent = 'Testing…';
+  await api('/api/settings', {method:'POST', body: JSON.stringify(aiBody())});
+  document.getElementById('set-ai-key').value = '';
+  const r = await api('/api/ai/test', {method:'POST', body: '{}'});
+  st.textContent = r.ok ? '✓ Works' + (r.tokens ? ' — that test used ' + r.tokens + ' tokens.' : '.') : '✗ ' + r.error;
 }
 
 async function toggleAccount() {
