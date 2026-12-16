@@ -78,6 +78,9 @@ struct MitthuSettings: Codable, Equatable {
     var askCategory = true          // "45 min on “Claude” — what was it?" after N minutes of Other
     var askCategoryMinutes = 30
     var recaps = true               // weekly (Sunday evening) and monthly (last day) achievements
+    var announceNew = true          // say it the moment something new lands in Brain
+    var meetingLead = 15            // minutes before a meeting to remind (0 = off); no "did you do it?" after
+    var eveningRound = true         // at your usual end of day: everything pending, one by one
     var aiContext = ""              // about you, in your words — every AI request gets it
     var aiWrites = true             // the AI writes Mitthu's questions ahead of time; stored, shown when due
     var askVideos = true            // "was this video study, work or fun?" — one click, for videos it isn't sure of
@@ -280,6 +283,7 @@ final class MitthuBrain {
         var recap: [String: String] = [:]       // the last recap: kind, title, text, at
         var prepAt = 0.0                        // last time the AI wrote lines ahead
         var titlesAt = 0.0                      // last time the AI shortened titles
+        var brainSeen: Int64 = 0                // newest Brain item already announced
         var scanAfter: Int64 = 0                // last captured-text chunk the AI has read
         var scanAt = 0.0
         var unsure: [String: String] = [:]      // fact id → the question to ask about it
@@ -568,7 +572,7 @@ final class MitthuBrain {
             let now = Date().timeIntervalSince1970
             state = State(day: day, pause: state.pause, smartAt: state.smartAt, smartSum: state.smartSum,
                           smartPick: state.smartPick, noise: state.noise.filter { $0.value > now },
-                          asked: state.asked, recap: state.recap, titlesAt: state.titlesAt, scanAfter: state.scanAfter, scanAt: state.scanAt, unsure: state.unsure, x: state.x, y: state.y)
+                          asked: state.asked, recap: state.recap, titlesAt: state.titlesAt, brainSeen: state.brainSeen, scanAfter: state.scanAfter, scanAt: state.scanAt, unsure: state.unsure, x: state.x, y: state.y)
         }
     }
 
@@ -718,7 +722,7 @@ final class MitthuBrain {
         guard let store = store else { return [] }
         let kinds: [String]
         switch kind ?? "" {
-        case "ai": kinds = ["smart", "review", "held", "scan", "prep", "recap", "ask"]
+        case "ai": kinds = ["smart", "review", "held", "scan", "prep", "recap", "ask", "round"]
         case "reminders": kinds = ["review", "reminder", "held"]
         case "said": kinds = ["said", "choice"]
         default: kinds = []
@@ -1135,7 +1139,7 @@ final class MitthuBrain {
 
     private static let followSQL = """
         SELECT id, kind, title, due_ts, created_ts, source, url FROM facts
-        WHERE status = 'open' AND kind IN ('deadline','bill','task','meeting') AND due_ts IS NOT NULL
+        WHERE status = 'open' AND kind IN ('deadline','bill','task') AND due_ts IS NOT NULL
         """
 
     /// A deadline coming up (within N days) or just passed (up to 3 days),
@@ -1468,7 +1472,7 @@ final class MitthuBrain {
         store?.db.query("""
             SELECT l.ts, l.kind, l.title, l.said, l.fact_id, f.title AS item, f.url AS url, f.source AS source
             FROM mitthu_log l LEFT JOIN facts f ON f.id = l.fact_id
-            WHERE l.ts BETWEEN ? AND ? AND (l.kind IN ('question','answer','choice','plan','recap','held','ask')
+            WHERE l.ts BETWEEN ? AND ? AND (l.kind IN ('question','answer','choice','plan','recap','held','ask','new','round')
                   OR (l.kind = 'scan' AND l.said != '') OR (l.kind IN ('smart','review') AND l.said != ''))
             ORDER BY l.ts
             """, [from, to]) ?? []
@@ -1605,6 +1609,214 @@ final class MitthuBrain {
         log("ask", title: "You asked: \(q.prefix(80))", said: answer, provider: r.provider, input: user, output: r.raw,
             decision: r.answer, error: answer.isEmpty ? (r.error ?? "No answer") : nil, ms: r.ms, factId: items.first?.id)
         return (answer, items, answer.isEmpty ? (r.error ?? "The model didn't answer — try again.") : nil)
+    }
+
+    // MARK: New in Brain — said the moment it arrives
+
+    /// Anything new in Brain since the last look (found in mail, pages,
+    /// chats, or by the AI), as one note each — or one list if many came at
+    /// once. Not held by the gap, daily limit or active hours; only by
+    /// pause and talking being off. Things you added yourself are skipped.
+    func newInBrain(now: Date = Date()) -> [MitthuNote] {
+        guard let store = store else { return [] }
+        let ts = now.timeIntervalSince1970
+        let maxId = Int64(store.db.query("SELECT COALESCE(MAX(id), 0) AS m FROM facts").first?.int("m") ?? 0)
+        lock.lock()
+        let seen = state.brainSeen
+        let quiet = !settings.visible || !settings.announceNew || !settings.talk || state.pause > ts
+        if seen == 0 || quiet || maxId <= seen { if maxId > seen { state.brainSeen = maxId }; lock.unlock(); if seen == 0 || maxId > seen { persist() }; return [] }
+        state.brainSeen = maxId
+        lock.unlock(); persist()
+        let rows = store.db.query("""
+            SELECT id, kind, title, due_ts, source, url, needs_review FROM facts
+            WHERE id > ? AND id <= ? AND status = 'open' AND kind IN ('deadline','bill','meeting','task','exam')
+              AND source NOT LIKE 'Mitthu:%' AND LOWER(source) NOT LIKE 'dashboard%'
+            ORDER BY CASE WHEN due_ts IS NULL OR due_ts = 0 THEN 1 ELSE 0 END, due_ts LIMIT 12
+            """, [seen, maxId])
+        guard !rows.isEmpty else { return [] }
+        // Short titles first, so the note reads at a glance.
+        if usesAI(settings.smartProvider) { shortenTitles() }
+        func line(_ r: [String: Any]) -> (text: String, id: Int64, url: String?, app: String) {
+            let id = Int64(r.int("id")), due = r.double("due_ts")
+            let src = ReminderScheduler.splitSource(r.str("source"))
+            let url = ReminderScheduler.bestLink(r.str("url"), title: r.str("title"), store: store)
+            let host = URL(string: url)?.host?.replacingOccurrences(of: "www.", with: "")
+            let place = host == "mail.google.com" ? "Gmail" : (host ?? src.app)
+            let when = due > 0 ? " — due \(MitthuBrain.day(due)) (\(MitthuBrain.left(due)))" : ""
+            return ("“\(shortTitle(id, r.str("title")))”\(when) · from \(place)", id, url.isEmpty ? nil : url, src.app)
+        }
+        let lines = rows.map(line)
+        log("new", title: "New in Brain: \(rows.count)", said: lines.map { $0.text }.joined(separator: "\n"), factId: lines.first?.id)
+        if lines.count > 3 {
+            let list = lines.prefix(5).map { "• " + $0.text }.joined(separator: "\n")
+            return [MitthuNote(id: "new", label: "NEW IN BRAIN · \(lines.count)", text: "📥 \(lines.count) new things in Brain:\n\(list)" + (lines.count > 5 ? "\n…and \(lines.count - 5) more." : ""),
+                               effect: "quest", urgent: true)]
+        }
+        return zip(rows, lines).map { r, l in
+            MitthuNote(id: "new", label: "NEW IN BRAIN", text: "📥 New: \(l.text)" + (r.int("needs_review") == 1 ? " I'm not sure about this one — I'll check with you." : ""),
+                       effect: "quest", factId: l.id, url: l.url, app: l.app.isEmpty ? nil : l.app, urgent: true)
+        }
+    }
+
+    // MARK: Meetings — a reminder just before, nothing after
+
+    /// A meeting starting within the lead time: said now (only pause and
+    /// talking off hold it). Meetings simply happen, so there's no "did you
+    /// do it?": three hours after the start, it's closed in Brain.
+    func meetingSoon(now: Date = Date()) -> MitthuNote? {
+        guard let store = store else { return nil }
+        let ts = now.timeIntervalSince1970
+        for r in store.db.query("SELECT id, title FROM facts WHERE status = 'open' AND kind = 'meeting' AND due_ts > 0 AND due_ts < ?", [ts - 3 * 3600]) {
+            store.setFactStatus(id: Int64(r.int("id")), status: "done")
+            log("choice", title: "Meeting time passed — closed: \(r.str("title").prefix(60))", factId: Int64(r.int("id")))
+        }
+        lock.lock(); defer { lock.unlock() }
+        guard settings.visible, settings.talk, settings.meetingLead > 0, state.pause <= ts else { return nil }
+        for r in store.db.query("""
+            SELECT id, title, due_ts, source, url FROM facts
+            WHERE status = 'open' AND kind = 'meeting' AND due_ts BETWEEN ? AND ? ORDER BY due_ts LIMIT 3
+            """, [ts, ts + Double(settings.meetingLead) * 60]) {
+            let id = Int64(r.int("id")), key = "meet:\(id)"
+            guard state.asked[key] == nil else { continue }
+            state.asked[key] = ts
+            let due = r.double("due_ts")
+            let mins = max(1, Int(((due - ts) / 60).rounded()))
+            let f = DateFormatter(); f.dateFormat = "h:mm a"
+            let url = ReminderScheduler.bestLink(r.str("url"), title: r.str("title"), store: store)
+            let src = ReminderScheduler.splitSource(r.str("source"))
+            let text = "📅 In \(mins) min: “\(shortTitle(id, r.str("title")))” at \(f.string(from: Date(timeIntervalSince1970: due)))."
+            log("reminder", title: "Meeting soon: \(r.str("title").prefix(60))", said: text, factId: id)
+            return MitthuNote(id: "meeting", label: "MEETING SOON", text: text, effect: "quest", factId: id,
+                              url: url.isEmpty ? nil : url, app: src.app.isEmpty ? nil : src.app, urgent: true)
+        }
+        return nil
+    }
+
+    // MARK: End of the day — everything pending, one by one
+
+    /// When your day usually ends: the median time of your last activity
+    /// over the last 14 days (days with an hour or more on screen; after
+    /// midnight counts as the same evening). Your active hours' end until
+    /// there are 4 such days.
+    func usualDayEnd(now: Date = Date()) -> (minutes: Int, learned: Bool) {
+        let fallback: Int = {
+            let p = settings.end.split(separator: ":").compactMap { Int($0) }
+            return (p.first ?? 23) * 60 + (p.count > 1 ? p[1] : 0)
+        }()
+        guard let store = store else { return (fallback, false) }
+        let today = Story.isoDay(now.addingTimeInterval(-4 * 3600))
+        let rows = store.db.query("""
+            SELECT date(ts_start - 14400, 'unixepoch', 'localtime') AS d, MAX(ts_end) AS e, SUM(ts_end - ts_start) AS s
+            FROM events WHERE ts_start > ? AND is_idle = 0 GROUP BY d
+            """, [now.timeIntervalSince1970 - 15 * 86400])
+        let cal = Calendar.current
+        var ends: [Int] = []
+        for r in rows where r.str("d") != today && r.double("s") >= 3600 {
+            let e = Date(timeIntervalSince1970: r.double("e"))
+            var m = cal.component(.hour, from: e) * 60 + cal.component(.minute, from: e)
+            if m < 4 * 60 { m += 24 * 60 }
+            ends.append(m)
+        }
+        guard ends.count >= 4 else { return (fallback, false) }
+        ends.sort()
+        return (ends[ends.count / 2], true)
+    }
+
+    static func clock(_ minutes: Int) -> String {
+        let m = minutes % (24 * 60), h = m / 60
+        return "\(h % 12 == 0 ? 12 : h % 12):\(String(format: "%02d", m % 60)) \(h < 12 ? "AM" : "PM")"
+    }
+
+    /// Half an hour before your day usually ends (up to three hours after),
+    /// once a day, while you're at the Mac.
+    func roundDue(now: Date = Date()) -> Bool {
+        let end = usualDayEnd(now: now).minutes
+        lock.lock(); defer { lock.unlock() }
+        let ts = now.timeIntervalSince1970
+        guard settings.visible, settings.eveningRound, settings.talk, state.pause <= ts,
+              MitthuBrain.idleSeconds() < 600 else { return false }
+        let key = "round:" + Story.isoDay(now.addingTimeInterval(-4 * 3600))
+        guard state.asked[key] == nil else { return false }
+        let cal = Calendar.current
+        var m = cal.component(.hour, from: now) * 60 + cal.component(.minute, from: now)
+        if m < 4 * 60 { m += 24 * 60 }
+        guard m >= end - 30 && m <= end + 180 else { return false }
+        state.asked[key] = ts
+        persist()
+        return true
+    }
+
+    /// Everything still on Mitthu's mind tonight — overdue, due this week,
+    /// rewatches due, items it's unsure of — ordered and worded by the AI
+    /// (by due date without it). One note per item, to show one by one.
+    func eveningRound(now: Date = Date()) -> [MitthuNote] {
+        guard let store = store else { return [] }
+        let ts = now.timeIntervalSince1970
+        let s = snapshot(now: now)
+        struct Item { var id: Int64; var title: String; var facts: String; var url: String?; var app: String; var due: Double }
+        var items: [Item] = []
+        var seen = Set<Int64>()
+        for r in store.db.query("""
+            SELECT id, kind, title, due_ts, source, url, needs_review FROM facts
+            WHERE status = 'open' AND kind IN ('deadline','bill','meeting','task','exam')
+              AND ((due_ts BETWEEN ? AND ?) OR needs_review = 1) AND NOT (kind = 'meeting' AND due_ts < ?)
+            ORDER BY due_ts LIMIT 10
+            """, [ts - 3 * 86400, ts + 7 * 86400, ts]) {
+            let id = Int64(r.int("id")); guard seen.insert(id).inserted else { continue }
+            let due = r.double("due_ts"), src = ReminderScheduler.splitSource(r.str("source"))
+            let url = ReminderScheduler.bestLink(r.str("url"), title: r.str("title"), store: store)
+            let t = shortTitle(id, r.str("title"))
+            items.append(Item(id: id, title: t, facts: "\(r.str("kind")) “\(t)” · due \(due > 0 ? MitthuBrain.when(due) + " (" + MitthuBrain.left(due) + ")" : "no date") · from \(src.app)" +
+                              (r.int("needs_review") == 1 ? " · not sure it's theirs or the date is right" : "") + " · \(Story.dur(spentOn(t, s))) on related things today",
+                              url: url.isEmpty ? nil : url, app: src.app, due: due))
+        }
+        for rv in s.revisions.prefix(4) where seen.insert(rv.id).inserted {
+            let url = store.db.query("SELECT url FROM facts WHERE id = ?", [rv.id]).first?.str("url") ?? ""
+            items.append(Item(id: rv.id, title: rv.title, facts: "rewatch step \(rv.step) of 5 due today: “\(rv.title)”", url: url.isEmpty ? nil : url, app: "", due: ts))
+        }
+        guard !items.isEmpty else {
+            log("round", title: "Evening round — nothing pending", said: "All clear")
+            return [MitthuNote(id: "round", label: "TONIGHT", text: "🌙 All clear tonight, {name} — nothing pending in Brain. Rest well!", effect: "xp")]
+        }
+        var order = Array(items.indices)
+        var says: [Int: String] = [:]
+        var intro = "🌙 Before you wrap up, {name} — \(items.count) thing\(items.count == 1 ? "" : "s") on my mind."
+        if usesAI(settings.smartProvider) {
+            let user = digest(s, now: now) + "\n\nStill pending (numbered):\n" + items.enumerated().map { "[\($0.offset + 1)] \($0.element.facts)" }.joined(separator: "\n")
+            let system = """
+                You are \(settings.petName), a parrot on the user's Mac desktop; \(callThem). Their day is ending. \
+                Look at how today went and what's still pending, then go through the pending items one by one, most important tonight first. \
+                For each, one line: what it is, when it's due, and one small next step (or ask if it's done). \
+                A meeting just happens at its time: say when it is and that you'll remind them before it starts — don't ask if it's done. Max 28 words each, at most one emoji, warm and plain. \
+                Reply with JSON only: {"intro": "max 18 words on how today went", "items": [{"n": item number, "say": "the line"}]} — every item once.
+                \(aboutForAI)
+                """
+            let r = askModel(system: system, user: user, maxTokens: 1000)
+            if let a = r.answer {
+                if let i = (a["intro"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !i.isEmpty { intro = "🌙 " + i }
+                var picked: [Int] = []
+                for it in a["items"] as? [[String: Any]] ?? [] {
+                    guard let n = MitthuBrain.ids([it["n"] as Any]).first.map({ Int($0) - 1 }), items.indices.contains(n), !picked.contains(n) else { continue }
+                    picked.append(n)
+                    if let t = (it["say"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty { says[n] = t }
+                }
+                order = picked + items.indices.filter { !picked.contains($0) }
+            }
+            log("round", title: "Evening round — \(items.count) to go through", said: intro, provider: r.provider, input: user, output: r.raw,
+                decision: r.answer, error: r.error, ms: r.ms)
+        } else {
+            log("round", title: "Evening round — \(items.count) to go through", said: intro)
+        }
+        return order.enumerated().map { k, i in
+            let it = items[i]
+            let meeting = it.facts.hasPrefix("meeting ")
+            let text = says[i] ?? (meeting
+                ? "📅 “\(it.title)” — \(MitthuBrain.when(it.due)). I'll remind you before it starts."
+                : "⏰ “\(it.title)”" + (it.due > 0 ? " — due \(MitthuBrain.when(it.due)) (\(MitthuBrain.left(it.due)))." : ".") + " Done already?")
+            return MitthuNote(id: "round", label: "TONIGHT · \(k + 1)/\(order.count)", text: (k == 0 ? intro + "\n\n" : "") + text,
+                              effect: k == 0 ? "quest" : nil, factId: it.id, url: it.url, app: it.app.isEmpty ? nil : it.app,
+                              urgent: true, question: "round:\(it.id)")
+        }
     }
 
     // MARK: Short titles

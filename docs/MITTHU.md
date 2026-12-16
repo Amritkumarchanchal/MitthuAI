@@ -84,6 +84,24 @@ any OpenAI-compatible server (local keeps everything on this Mac), or
 signed in once (`claude` → `/login` in Terminal). If the model doesn't answer,
 Mitthu falls back to its rules and nothing is lost.
 
+## New in Brain, meetings, and the end of your day
+
+- **New in Brain:** the moment a deadline, bill, task or meeting lands in
+  Brain (found in mail, a page or a chat, or by the AI), Mitthu says it within
+  a minute, with its short title, due date and source a click away. Four or
+  more at once come as one list. Only pause and talking off hold it back, not
+  the gap, daily limit or active hours. Things you add yourself aren't repeated.
+- **Meetings:** a reminder 15 minutes before (adjustable, or off). A meeting
+  just happens, so there are no follow-ups and no "did you do it?" afterwards.
+  It closes in Brain 3 hours after it starts.
+- **End-of-day round:** Mitthu learns when your day usually ends, from the
+  median time of your last activity over the last 2 weeks (your active hours'
+  end until it has 4 days of data). Half an hour before that, it looks at your
+  day and goes through everything still on its mind, one item at a time:
+  overdue, due this week, rewatches, and items it's unsure of. The AI orders
+  and words them. Each item has *Done ✓*, *Next ›*, *See it*, a new date, or
+  *Stop*. *Start tonight's round now* in Settings → Pet runs it on demand.
+
 ## Ask Mitthu (double-click)
 
 Double-click the parrot to ask anything. One-click questions sit ready (*What

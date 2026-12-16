@@ -109,7 +109,7 @@ final class Api {
                            "paused": b.paused, "sentToday": b.sentToday,
                            "deadlines": snap.deadlines.count, "revisions": snap.revisions.count],
                 "smartPick": b.smartPick, "held": b.heldToday, "provider": b.providerName,
-                "scanProvider": b.providerName(b.settings.scanProvider), "memory": b.memoryRows(), "today": b.todayView(), "aiTold": b.aboutForAI, "aiName": AIStory.providerName, "lastRecap": b.lastRecap, "lines": b.preparedLines(),
+                "scanProvider": b.providerName(b.settings.scanProvider), "memory": b.memoryRows(), "today": b.todayView(), "dayEnd": { let e = b.usualDayEnd(); return MitthuBrain.clock(e.minutes) + (e.learned ? " (learned from your last 2 weeks)" : " (your active hours’ end, until it learns)") }(), "aiTold": b.aboutForAI, "aiName": AIStory.providerName, "lastRecap": b.lastRecap, "lines": b.preparedLines(),
                 "aiReady": AIStory.isReady, "aiModel": Config.shared.aiModel,
             ]), [:])
 
@@ -166,6 +166,13 @@ final class Api {
             case "prepare":
                 let n = b.prepareLines()
                 return ("200 OK", ct, Api.json(["ok": true, "saved": n]), [:])
+            case "round":
+                DispatchQueue.main.async { Mitthu.shared.startRound() }
+                return ("200 OK", ct, Api.json(["ok": true]), [:])
+            case "newcheck":
+                let notes = b.newInBrain()
+                DispatchQueue.main.async { notes.forEach { Mitthu.shared.say($0) } }
+                return ("200 OK", ct, Api.json(["ok": true, "said": notes.map { $0.text }]), [:])
             case "recap":
                 let kind = (body["kind"] as? String) == "month" ? "month" : "week"
                 let note = b.recap(kind: kind, date: Story.isoToday())

@@ -876,6 +876,10 @@ function ptRender() {
     ptTog('rewatchNudges', 'Tell me when I miss a rewatch', 'If a lecture’s revision step was reminded a day ago and not done: <i>You missed your 2nd rewatch of …</i> — <b>Rewatch</b> opens it, <b>Done ✓</b>, or <b>Skip</b> this step.') +
     ptTog('askCategory', 'Ask what something was', 'After ' + d.askCategoryMinutes + '+ minutes today on something ' + name + ' is unsure of (Other) — or on something new, not seen in the last 30 days, even if it guessed — and no rule covers it: <i>What was it?</i> 📚 Study · 💼 Work · 🎬 Fun · Leave it. The answer re-tags today’s time and becomes a rule (see Rules).') +
     '<div class="row rm-row"><label class="hint">After</label><select data-k="askCategoryMinutes">' + [15,30,45,60,90].map(n => '<option value="' + n + '"' + (d.askCategoryMinutes === n ? ' selected' : '') + '>' + n + ' min</option>').join('') + '</select><span class="hint">on one thing</span></div>' +
+    ptTog('announceNew', 'Tell me the moment something new lands in Brain', 'A deadline found in a mail, page or chat — or by the AI — is said right away, with its source a click away. Not held by the gap, daily limit or active hours; only by pause. Things you add yourself aren’t repeated.') +
+    '<div class="row rm-row"><label class="hint">Remind me before meetings</label><select data-k="meetingLead">' + [[0,'Off'],[5,'5 min'],[10,'10 min'],[15,'15 min'],[30,'30 min']].map(([v,t]) => '<option value="' + v + '"' + (d.meetingLead === v ? ' selected' : '') + '>' + t + '</option>').join('') + '</select><span class="hint">before it starts — meetings just happen, so no “did you do it?” after; it closes in Brain 3 h after the start</span></div>' +
+    ptTog('eveningRound', 'End-of-day round', 'Half an hour before your day usually ends — now about <b>' + mtEsc(D.dayEnd || '') + '</b> — ' + name + ' looks at your day and goes through everything still on its mind, one by one: overdue, due this week, rewatches, items it’s unsure of. Each: <i>Done ✓</i>, <i>Next ›</i>, <i>See it</i>, a new date, or <i>Stop</i>.') +
+    '<div class="row" style="gap:8px;margin:4px 0 8px"><button class="btn ghost small" data-do="round">Start tonight’s round now</button></div>' +
     ptTog('recaps', 'Weekly and monthly recaps', 'Sunday evening (or Monday morning): your week. The last day of the month: your month. Time on what matters vs. the one before, deadlines and rewatches done, the best day — and with AI on, what you achieved and one thing for next time.') +
     '<div class="row" style="gap:8px;margin:4px 0 8px"><button class="btn ghost small" data-do="recap" data-id="week">Show this week’s recap</button><button class="btn ghost small" data-do="recap" data-id="month">Show this month’s</button></div>' +
     (D.lastRecap && D.lastRecap.text ? '<p class="hint">Last recap: ' + mtEsc(D.lastRecap.text) + '</p>' : '') +
@@ -965,7 +969,7 @@ function ptChange(e) {
   const qi = t.closest('.pt-item'), mi = t.closest('.pt-msg');
   const obj = qi ? ptDraft.questions[+qi.dataset.q] : mi ? ptDraft.messages[+mi.dataset.i] : ptDraft;
   let v = t.type === 'checkbox' ? t.checked : t.type === 'number' ? (parseInt(t.value, 10) || 0) : t.value;
-  if (['size','smartEvery','scanEvery','questionsPerDay','followUpDays','followUpsPerDay','askCategoryMinutes'].includes(t.dataset.k)) v = parseInt(v, 10);
+  if (['size','smartEvery','scanEvery','questionsPerDay','followUpDays','followUpsPerDay','askCategoryMinutes','meetingLead'].includes(t.dataset.k)) v = parseInt(v, 10);
   obj[t.dataset.k] = v;
   ptSync();
   ptSave(t.type === 'checkbox' || t.tagName === 'SELECT');
@@ -990,6 +994,9 @@ document.addEventListener('click', async e => {
     if (act === 'test') {
       const r = await api('/api/mitthu', {method:'POST', body: JSON.stringify({action:'test', id: b.dataset.id || null})});
       out.textContent = r.onDesktop ? 'Look at ' + ptDraft.petName + '.' : 'Turn on “Keep on the desktop” to see it.';
+    } else if (act === 'round') {
+      await api('/api/mitthu', {method:'POST', body: JSON.stringify({action:'round'})});
+      out.textContent = 'Started — look beside ' + (ptDraft.petName || 'Mitthu') + '.';
     } else if (act === 'prepare') {
       b.disabled = true; out.textContent = 'Writing…';
       const r = await api('/api/mitthu', {method:'POST', body: JSON.stringify({action:'prepare'})});
@@ -1022,7 +1029,7 @@ document.addEventListener('click', async e => {
 });
 let ptLogKind = '';
 const ptKinds = {said:['💬','Said'], smart:['✨','AI check'], review:['🧠','AI read a reminder'], held:['🤫','Held back'], reminder:['⏰','Reminder'],
-  choice:['✅','Choice'], question:['❓','Asked'], answer:['📝','You answered'], plan:['🗓','Plan'], scan:['🔎','AI read new text'], recap:['🏆','Recap'], prep:['✍️','AI wrote ahead'], ask:['💬','You asked']};
+  choice:['✅','Choice'], question:['❓','Asked'], answer:['📝','You answered'], plan:['🗓','Plan'], scan:['🔎','AI read new text'], recap:['🏆','Recap'], new:['📥','New in Brain'], round:['🌙','Evening round'], prep:['✍️','AI wrote ahead'], ask:['💬','You asked']};
 async function ptLoadLog() {
   const box = document.getElementById('pet-log');
   let r; try { r = await api('/api/mitthu/log?limit=200' + (ptLogKind ? '&kind=' + ptLogKind : '')); } catch (e) { box.innerHTML = '<p class="hint">Could not load the log.</p>'; return; }
@@ -1768,7 +1775,7 @@ function histLabel(s, e) {
 }
 
 let histMitthu = {};
-const histMitthuIcon = {ask:'💬', question:'❓', answer:'📝', choice:'✅', plan:'🗓', recap:'🏆', held:'🤫', scan:'🔎', smart:'✨', review:'🧠'};
+const histMitthuIcon = {new:'📥', round:'🌙', ask:'💬', question:'❓', answer:'📝', choice:'✅', plan:'🗓', recap:'🏆', held:'🤫', scan:'🔎', smart:'✨', review:'🧠'};
 function mitthuStepsHTML(k) {
   const steps = histMitthu[k] || [];
   if (!steps.length) return '';

@@ -83,6 +83,7 @@ private struct QuestionBubble: View {
     private var isRewatch: Bool { (note.question ?? "").hasPrefix("rewatch:") }
     private var isVideo: Bool { (note.question ?? "").hasPrefix("video:") || isTag }
     private var isTag: Bool { (note.question ?? "").hasPrefix("tag:") }
+    private var isRound: Bool { (note.question ?? "").hasPrefix("round:") }
     private var hasSource: Bool { note.url != nil || (note.app ?? "").isEmpty == false }
     private var example: String {
         if isCheck { return "or type the right date — e.g. “It's on 9 Dec at 10 am”" }
@@ -110,7 +111,7 @@ private struct QuestionBubble: View {
             }.font(.system(size: 10, weight: .bold, design: .rounded))
             Text(note.text).font(.system(size: 14.5, weight: .semibold, design: .rounded))
                 .fixedSize(horizontal: false, vertical: true)
-            if !isRewatch && !isVideo && !isFollow && !isCheck {
+            if !isRewatch && !isVideo && !isFollow && !isCheck && !isRound {
                 TextField("Type your answer, then Return", text: $model.text, onCommit: { tap("send") })
                     .textFieldStyle(.plain).font(.system(size: 13.5, design: .rounded))
                     .padding(.horizontal, 10).padding(.vertical, 8)
@@ -126,6 +127,14 @@ private struct QuestionBubble: View {
                         }.foregroundColor(mint)
                     }
                     if isTag { Button("Leave it") { tap("cat:other") } } else { Button("Later") { tap("later") } }
+                } else if isRound {
+                    Button(action: { tap("done") }) {
+                        Text("Done ✓").fixedSize().padding(.horizontal, 12).padding(.vertical, 6)
+                            .background(Capsule().fill(mint.opacity(0.2)))
+                    }.foregroundColor(mint)
+                    Button("Next ›") { tap("next") }
+                    if hasSource { Button("See it") { tap("source") } }
+                    Button("Stop") { tap("stop") }
                 } else if isFollow || isRewatch {
                     Button(action: { tap(isRewatch ? "source" : "done") }) {
                         Text(isRewatch ? "Rewatch" : "Done ✓").fixedSize().padding(.horizontal, 12).padding(.vertical, 6)
@@ -156,7 +165,7 @@ private struct QuestionBubble: View {
                     Button("Don't ask this") { tap("stop") }
                 }
             }.font(.system(size: 11.5, weight: .semibold, design: .rounded)).fixedSize()
-            if isFollow || isCheck {
+            if isFollow || isCheck || isRound {
                 HStack(spacing: 8) {
                     Text("New date:").foregroundColor(.white.opacity(0.55))
                     ForEach([("1", "Tomorrow"), ("3", "In 3 days"), ("7", "Next week")], id: \.0) { c in
@@ -584,7 +593,12 @@ final class Mitthu {
         thinking = true
         DispatchQueue.global(qos: .utility).async { [weak self] in
             guard let self = self else { return }
+            // New in Brain: said now, whatever else is going on.
+            let fresh = (self.brain.meetingSoon().map { [$0] } ?? []) + self.brain.newInBrain()
             var note = self.brain.tick()
+            // The end of your day: everything pending, one by one.
+            var roundNotes: [MitthuNote] = []
+            if note == nil, self.brain.roundDue() { roundNotes = self.brain.eveningRound() }
             if note == nil, let due = self.brain.smartDue() {
                 note = self.brain.runSmart(digest: due.digest, sum: due.sum, snapshot: due.snapshot).note
             }
@@ -602,7 +616,9 @@ final class Mitthu {
             }
             DispatchQueue.main.async {
                 self.thinking = false
-                if let n = note { self.say(n) }
+                fresh.forEach { self.say($0) }
+                if !roundNotes.isEmpty { self.round = roundNotes; if fresh.isEmpty { self.nextRound(nil) } }
+                else if let n = note { self.say(n) }
             }
         }
     }
@@ -678,6 +694,7 @@ final class Mitthu {
 
     private func answerAction(_ action: String, _ note: MitthuNote, _ model: AnswerModel) {
         guard let qid = note.question else { return }
+        if qid.hasPrefix("round:") { roundAction(action, note); return }
         switch action {
         case "send":
             let text = model.text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -736,6 +753,54 @@ final class Mitthu {
             }
         case "stop": brain.stopAsking(qid); hidePanel(); next()
         default: brain.later(qid); hidePanel(); next()
+        }
+    }
+
+    // MARK: Evening round
+
+    private var round: [MitthuNote] = []
+
+    /// Build tonight's round (blocking work off the main thread) and start it.
+    func startRound() {
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let self = self else { return }
+            let notes = self.brain.eveningRound()
+            DispatchQueue.main.async { self.round = notes; self.nextRound(nil) }
+        }
+    }
+
+    private func nextRound(_ feedback: String?) {
+        hidePanel()
+        guard !round.isEmpty else {
+            if feedback != nil {
+                say(MitthuNote(id: "answer", label: brain.settings.petName.uppercased(), text: "🌙 That's everything for tonight, {name}. Rest well!", effect: "xp"))
+            }
+            return
+        }
+        var n = round.removeFirst()
+        if let f = feedback { n.text = f + "  " + n.text }
+        say(n)
+    }
+
+    private func roundAction(_ action: String, _ note: MitthuNote) {
+        let id = note.factId
+        switch action {
+        case "done":
+            if let id = id { brain.followDone(id) }
+            nextRound("✓ Marked done.")
+        case "next":
+            brain.log("choice", title: "Evening round — next", factId: id)
+            nextRound("")
+        case "source":
+            if let id = id { openSource(id) }          // look first; the bubble stays
+        case let a where a.hasPrefix("date:"):
+            if let id = id, let days = Int(a.dropFirst(5)) { _ = brain.moveDue(id, days: days) }
+            nextRound("📅 Moved.")
+        case "brain":
+            round = []; hidePanel(); openDashboard("brain")
+        default:
+            brain.log("choice", title: "Evening round — stopped", factId: id)
+            round = []; hidePanel()
         }
     }
 
