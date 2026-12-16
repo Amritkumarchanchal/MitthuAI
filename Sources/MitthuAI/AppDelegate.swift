@@ -20,12 +20,44 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     var httpServer: HttpServer!
     var relay: RelayClient!
 
+    /// macOS never lets an app grant itself Accessibility — you have to tick
+    /// it. So the next best thing: open exactly that page of System Settings,
+    /// then watch, and the moment you allow it restart once so capture picks
+    /// the permission up — no hunting for the setting, no manual relaunch.
+    private var accessibilityTimer: Timer?
+
+    private func waitForAccessibility() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+            if !AXIsProcessTrusted(),
+               let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+                NSWorkspace.shared.open(url)
+            }
+        }
+        accessibilityTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] t in
+            guard AXIsProcessTrusted() else { return }
+            t.invalidate()
+            self?.accessibilityTimer = nil
+            print("MitthuAI: Accessibility allowed — restarting to start capture.")
+            AppDelegate.relaunch()
+        }
+    }
+
+    /// Start a fresh copy of this same bundle a moment after we quit.
+    static func relaunch() {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/sh")
+        p.arguments = ["-c", "sleep 1; /usr/bin/open \"$0\"", Bundle.main.bundlePath]
+        try? p.run()
+        NSApp.terminate(nil)
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Ask for Accessibility permission (shows the System Settings prompt).
         let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true]
         let trusted = AXIsProcessTrustedWithOptions(options as CFDictionary)
         if !trusted {
-            print("MitthuAI: waiting for Accessibility permission — grant it in System Settings → Privacy & Security → Accessibility, then relaunch if capture stays empty.")
+            print("MitthuAI: waiting for Accessibility permission — System Settings → Privacy & Security → Accessibility.")
+            waitForAccessibility()
         }
 
         store = Store()

@@ -74,6 +74,16 @@ enum LoginItem {
             Config.shared.save()
             return
         }
+        // The app moved (build/ → /Applications): point the login item at the
+        // copy that is running now, so login doesn't start the old one.
+        let here = Bundle.main.bundlePath
+        let key = "loginItemBundlePath"
+        if Config.shared.launchAtLogin, UserDefaults.standard.string(forKey: key) != here {
+            _ = setEnabled(false)
+            _ = setEnabled(true)
+        }
+        UserDefaults.standard.set(here, forKey: key)
+
         let actual = isEnabled
         if actual != Config.shared.launchAtLogin {
             Config.shared.launchAtLogin = actual

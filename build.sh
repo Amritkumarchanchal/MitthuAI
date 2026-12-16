@@ -10,7 +10,12 @@ DMG_PATH="${BUILD_DIR}/${APP_NAME}.dmg"
 # ./build.sh --universal        → arm64 + x86_64 in one bundle (what we ship)
 # ./build.sh --dmg              → also package build/MitthuAI.dmg (needs dmgbuild)
 # ./build.sh --version 1.2.0    → stamp that version into the bundle
+# ./build.sh --no-install       → leave it in build/ (a local build is otherwise
+#                                  installed into /Applications and relaunched)
 MAKE_DMG=0
+INSTALL=1
+# CI and release builds never touch /Applications.
+if [ -n "${CI:-}" ] || [ -n "${GITHUB_ACTIONS:-}" ]; then INSTALL=0; fi
 UNIVERSAL=0
 VERSION="${MITTHUAI_VERSION:-}"
 while [ $# -gt 0 ]; do
@@ -19,8 +24,10 @@ while [ $# -gt 0 ]; do
         --universal) UNIVERSAL=1 ;;
         --version) VERSION="$2"; shift ;;
         --version=*) VERSION="${1#*=}" ;;
+        --no-install) INSTALL=0 ;;
+        --install) INSTALL=1 ;;
         -h|--help)
-            echo "usage: ./build.sh [--universal] [--dmg] [--version X.Y.Z]"
+            echo "usage: ./build.sh [--universal] [--dmg] [--version X.Y.Z] [--no-install]"
             exit 0 ;;
         *) echo "unknown option: $1" >&2; exit 2 ;;
     esac
@@ -116,10 +123,26 @@ else
        "${APP_DIR}/Contents/Resources/AppIcon.icns" 2>/dev/null || true
 fi
 
-# Ad-hoc signature. Enough for a Mac to run the app once the installer strips
-# the quarantine flag; see docs/RELEASING.md for Developer ID + notarization.
-echo "Signing (ad-hoc)..."
-codesign --force --deep -s - --entitlements entitlements.plist "${APP_DIR}" || true
+# Signing decides whether macOS remembers your permissions.
+#
+# An ad-hoc signature identifies the app by a hash of its exact bytes, so every
+# rebuild looks like a brand-new app to macOS and Accessibility has to be
+# allowed again. Signed with the same certificate every time, the app keeps its
+# identity — and its permissions — across rebuilds. Tools/make-signing-cert.sh
+# makes that certificate once, on this Mac only. Without it we fall back to
+# ad-hoc (what releases use; see docs/RELEASING.md for Developer ID).
+SIGN_ID="${MITTHUAI_SIGN_IDENTITY:-MitthuAI Local Signing}"
+if [ -z "${CI:-}" ] && security find-identity -p codesigning 2>/dev/null | grep -q "\"${SIGN_ID}\""; then
+    echo "Signing with \"${SIGN_ID}\" (permissions survive rebuilds)..."
+    codesign --force --deep -s "$SIGN_ID" --entitlements entitlements.plist "${APP_DIR}"
+else
+    echo "Signing (ad-hoc)..."
+    codesign --force --deep -s - --entitlements entitlements.plist "${APP_DIR}" || true
+    if [ -z "${CI:-}" ]; then
+        echo "  ! ad-hoc: macOS will ask for Accessibility again after this build."
+        echo "    Run ./Tools/make-signing-cert.sh once so it remembers across rebuilds."
+    fi
+fi
 
 if [ "$MAKE_DMG" = "1" ]; then
     echo "Packaging disk image..."
@@ -133,7 +156,31 @@ if [ "$MAKE_DMG" = "1" ]; then
     echo "  ✓ ${DMG_PATH}"
 fi
 
+if [ "$INSTALL" = "1" ]; then
+    DEST="/Applications/${APP_NAME}.app"
+    BUNDLE_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "${APP_DIR}/Contents/Info.plist")"
+    echo "Installing into /Applications..."
+    # Quit whichever copy is running (this build's or an older install) so the
+    # new one takes over cleanly. Your data lives in Application Support and
+    # is never touched.
+    osascript -e "tell application id \"${BUNDLE_ID}\" to quit" >/dev/null 2>&1 || true
+    for _ in $(seq 1 10); do
+        pgrep -f "${APP_NAME}.app/Contents/MacOS/${APP_NAME}" >/dev/null || break
+        sleep 1
+    done
+    pkill -f "${APP_NAME}.app/Contents/MacOS/${APP_NAME}" 2>/dev/null || true
+    rm -rf "$DEST"
+    ditto "$APP_DIR" "$DEST"
+    xattr -cr "$DEST" 2>/dev/null || true
+    open "$DEST"
+    echo "  ✓ installed and started: ${DEST}"
+fi
+
 echo "============================================="
 echo "Done: ${APP_DIR}"
-echo "Run:  open ${APP_DIR}"
+if [ "$INSTALL" = "1" ]; then
+    echo "Running from /Applications/${APP_NAME}.app"
+else
+    echo "Run:  open ${APP_DIR}"
+fi
 echo "============================================="
