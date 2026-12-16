@@ -181,17 +181,48 @@ final class HttpServer {
         return false
     }
 
+    /// The browser's "remember me" for the dashboard page. Set when you open
+    /// the page from the menu bar (token in the address), so a refresh or a
+    /// bookmark still works after the page hides the token from the address.
+    /// HttpOnly — scripts can't read it; SameSite=Strict — the browser never
+    /// sends it with a request started by another website.
+    private static let cookieName = "mitthuai_session"
+
+    private func hasSessionCookie(_ req: HttpRequest) -> Bool {
+        guard let raw = req.headers["cookie"] else { return false }
+        for part in raw.split(separator: ";") {
+            let kv = part.trimmingCharacters(in: .whitespaces).split(separator: "=", maxSplits: 1)
+            if kv.count == 2, kv[0] == Substring(Self.cookieName), String(kv[1]) == store.apiToken { return true }
+        }
+        return false
+    }
+
+    /// Only for the dashboard page; the API and MCP still need the token
+    /// itself, so the cookie can't be used to read your data from elsewhere.
+    private func pageHTML() -> Data {
+        let page = DashboardHTML.page.replacingOccurrences(
+            of: "const TOKEN = localStorage.getItem('hm_token') || '';",
+            with: "const TOKEN = '\(store.apiToken)'; localStorage.setItem('hm_token', TOKEN);")
+        return Data(page.utf8)
+    }
+
     // MARK: - Routing
 
     private func route(_ req: HttpRequest, authed: Bool) -> (String, String, Data, [String: String]) {
-        // Dashboard page — needs token in URL (it then keeps it in localStorage).
+        // Dashboard page: token in the address (from the menu bar), or the
+        // session cookie that first visit left behind.
         if req.method == "GET" && req.path == "/" {
             if authed {
-                return ("200 OK", "text/html; charset=utf-8", Data(DashboardHTML.page.utf8), [:])
+                let cookie = "\(Self.cookieName)=\(store.apiToken); Path=/; Max-Age=31536000; HttpOnly; SameSite=Strict"
+                return ("200 OK", "text/html; charset=utf-8", pageHTML(),
+                        ["Set-Cookie": cookie])
+            }
+            if hasSessionCookie(req) {
+                return ("200 OK", "text/html; charset=utf-8", pageHTML(), [:])
             }
             let msg = "<html><body style='font-family:sans-serif;background:#111;color:#eee;padding:3em'>" +
                       "<h2>MitthuAI</h2><p>Missing or invalid token. Open the dashboard from the " +
-                      "MitthuAI menu bar icon — it includes your access token.</p></body></html>"
+                      "MitthuAI menu bar icon (🦜 → Open Dashboard) once; after that, refreshing and bookmarks keep working.</p></body></html>"
             return ("403 Forbidden", "text/html; charset=utf-8", Data(msg.utf8), [:])
         }
 
