@@ -35,6 +35,25 @@ final class Tracker: ObservableObject {
 
     private let idleThreshold: TimeInterval = 300
 
+    /// The wall clock and a clock nobody can set, read at the last tick. The
+    /// tracker samples every second, so a much larger gap between ticks
+    /// means time passed without us watching — the Mac slept, or someone
+    /// moved the date in System Settings — and none of it was activity.
+    /// Without this, stepping the date forward a day logged "24 hours in
+    /// System Settings", and a night asleep with Finder in front logged
+    /// eight hours of Finder.
+    private var lastTickWall = Date()
+    private var lastTickSteady = Tracker.steadyNow()
+    private let maxTickGap: TimeInterval = 90
+
+    /// Seconds on a clock that keeps running through sleep and cannot be
+    /// changed by setting the date (mach continuous time).
+    static func steadyNow() -> TimeInterval {
+        var info = mach_timebase_info_data_t()
+        mach_timebase_info(&info)
+        return Double(mach_continuous_time()) * Double(info.numer) / Double(info.denom) / 1e9
+    }
+
     var onWindowChange: (() -> Void)? = nil
 
     init(store: Store) {
@@ -43,6 +62,8 @@ final class Tracker: ObservableObject {
 
     func start() {
         lastEventStart = Date()
+        lastTickWall = Date()
+        lastTickSteady = Tracker.steadyNow()
         timer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
             self?.tick()
         }
@@ -55,6 +76,28 @@ final class Tracker: ObservableObject {
     }
 
     private func tick() {
+        let wallNow = Date(), steadyNow = Tracker.steadyNow()
+        let wallGap = wallNow.timeIntervalSince(lastTickWall)
+        let steadyGap = steadyNow - lastTickSteady
+        // The clock was moved (the two disagree), or time passed unwatched
+        // (asleep, or the app was stalled): close what was open at the last
+        // moment we actually saw it, and start fresh from now.
+        if abs(wallGap - steadyGap) > 30 || wallGap > maxTickGap || wallGap < -1 {
+            let why = abs(wallGap - steadyGap) > 30 ? "clock changed by \(Int(wallGap - steadyGap))s"
+                                                    : "\(Int(steadyGap))s gap (sleep?)"
+            print("MitthuAI: \(why) — closing the open event at the last tick")
+            if lastAppName != "Paused" {
+                saveCurrentEvent(endingAt: lastTickWall.addingTimeInterval(min(max(steadyGap, 0), 1)))
+            }
+            sessionSignals = Extractors.PlayerSignals()
+            lastEventStart = wallNow
+            // Watch-time pieces were timed on the old clock; their "last
+            // seen" would never expire after a backwards jump.
+            if abs(wallGap - steadyGap) > 30 { dwell.removeAll() }
+        }
+        lastTickWall = wallNow
+        lastTickSteady = steadyNow
+
         if Config.shared.paused {
             // Close out whatever was open and idle-park the tracker.
             if lastAppName != "Paused" {
@@ -141,8 +184,8 @@ final class Tracker: ObservableObject {
         }
     }
 
-    private func saveCurrentEvent() {
-        let now = Date()
+    private func saveCurrentEvent(endingAt end: Date? = nil) {
+        let now = end ?? Date()
         let duration = now.timeIntervalSince(lastEventStart)
         guard duration > 0.5, !lastAppName.isEmpty, lastAppName != "Paused" else { return }
 

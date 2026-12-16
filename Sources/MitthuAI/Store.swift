@@ -804,6 +804,38 @@ final class Store {
         if due > now { addReminder(factId: id, fireTs: due, intervalIdx: -1) }
     }
 
+    /// One-time repair of activity that never happened. Before the tracker
+    /// watched for clock changes and sleep, moving the date forward in System
+    /// Settings logged the whole jump — 24, 48, 72 hours "in System Settings"
+    /// — and a night asleep with a window in front logged the night as use of
+    /// that window. That is ~600 hours across 22 stretches, and why one day
+    /// showed 63 active hours.
+    ///
+    /// Each such stretch (not marked idle, longer than 6 hours, or a System
+    /// Settings stretch longer than an hour) is cut back to the seconds that
+    /// were really seen before the jump — at most a minute. Idle stretches
+    /// (a Mac left overnight) are left alone. The original lengths are kept
+    /// under `clock_repair_v1_ids` as id:seconds, so it can be undone. Once.
+    @discardableResult
+    func repairClockJumpsV1(force: Bool = false) -> Int {
+        guard force || setting("clock_repair_v1") != "1" else { return 0 }
+        let rows = db.query("""
+            SELECT id, ts_start, duration FROM events
+            WHERE is_idle = 0 AND (duration > 6 * 3600 OR (app = 'System Settings' AND duration > 3600))
+            """)
+        var log: [String] = []
+        for r in rows {
+            let d = r.double("duration")
+            let real = min(60, max(1, d.truncatingRemainder(dividingBy: 3600)))
+            db.run("UPDATE events SET duration = ?, ts_end = ts_start + ? WHERE id = ?", [real, real, r.int("id")])
+            log.append("\(r.int("id")):\(Int(d))")
+        }
+        setSetting("clock_repair_v1_ids", log.joined(separator: ","))
+        setSetting("clock_repair_v1", "1")
+        print("MitthuAI: clock repair v1 — trimmed \(rows.count) stretches")
+        return rows.count
+    }
+
     /// One-time cleanup after the extractor and video rules were tightened
     /// (Dec 2026). Re-reads every open item with the new rules:
     ///

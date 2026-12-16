@@ -32,6 +32,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         Config.shared.load(from: store)
         // Once: tidy what the old, looser rules filed (see cleanupJunkV4).
         store.cleanupJunkV4()
+        store.repairClockJumpsV1()
 
         // Start with macOS from now on (opt-in happens on the first launch;
         // afterwards this just mirrors whatever the user chose).
