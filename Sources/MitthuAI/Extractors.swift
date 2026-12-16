@@ -535,6 +535,13 @@ enum Extractors {
                                      "meme", "reacts", "vlog", "prank", "web series",
                                      "podcast clip", "match highlights"]
 
+    /// Watching or browsing for fun, by address or title — shorts, films,
+    /// trailers, memes. Shared with the day story.
+    static func looksLikeEntertainment(title: String, url: String?) -> Bool {
+        let u = (url ?? "").lowercased(), t = title.lowercased()
+        return funURLs.contains(where: { u.contains($0) }) || funPhrases.contains(where: { t.contains($0) })
+    }
+
     /// Coursework names that carry no "lecture" word: "W2_L4: …", "Lec 12",
     /// "Week 3 …", and the subjects themselves.
     private static let courseCodeRegex = try! NSRegularExpression(

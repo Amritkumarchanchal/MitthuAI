@@ -54,6 +54,11 @@ final class Api {
             ]
             return ("200 OK", ct, Api.json(obj), [:])
 
+        case ("GET", "/api/story"):
+            // The day told as activities, focus blocks and plain conclusions.
+            let date = req.query["date"] ?? today()
+            return ("200 OK", ct, Api.json(Story.build(store: store, date: date)), [:])
+
         case ("GET", "/api/overview"):
             let date = req.query["date"] ?? today()
             let stats = store.statsForDate(date)

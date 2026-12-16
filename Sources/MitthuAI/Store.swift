@@ -741,13 +741,26 @@ final class Store {
     /// every page in it, shopping included, look like study material. A
     /// prefix that has fronted many different titles is a profile, not part
     /// of a page's name.
+    private var profilePrefixCache: [String: Bool] = [:]
+    private let profilePrefixLock = NSLock()
+
     func isTitlePrefixProfile(app: String, prefix: String) -> Bool {
         guard !prefix.isEmpty else { return false }
+        let key = app + "|" + prefix
+        profilePrefixLock.lock()
+        if let hit = profilePrefixCache[key] { profilePrefixLock.unlock(); return hit }
+        profilePrefixLock.unlock()
+        let answer = countTitlesWithPrefix(app: app, prefix: prefix) >= 8
+        profilePrefixLock.lock(); profilePrefixCache[key] = answer; profilePrefixLock.unlock()
+        return answer
+    }
+
+    private func countTitlesWithPrefix(app: String, prefix: String) -> Int {
         let n = db.query("""
             SELECT COUNT(DISTINCT title) AS n FROM events
             WHERE app = ? AND title LIKE ? AND ts_start >= ?
             """, [app, prefix + " — %", Date().timeIntervalSince1970 - 30 * 86400]).first?.int("n") ?? 0
-        return n >= 8
+        return n
     }
 
     func addReminder(factId: Int64, fireTs: Double, intervalIdx: Int) {

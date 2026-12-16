@@ -84,6 +84,40 @@ enum DashboardHTML {
   code.inline { background: var(--panel2); padding: 2px 7px; border-radius: 6px; font: 12px ui-monospace, Menlo, monospace; word-break: break-all; }
   .empty { color: var(--dim); padding: 18px 0; text-align: center; }
   .hidden { display: none; }
+  /* Story — the day told as activities */
+  .st-nav { display:flex; align-items:center; gap:10px; margin-bottom:16px; }
+  .st-nav .day { font-size:18px; font-weight:600; min-width:220px; text-align:center; }
+  .st-nav .btn { font-size:18px; padding:6px 14px; }
+  #view-story .wrap { transition: transform .18s ease, opacity .18s ease; }
+  #view-story .wrap.slide-l { transform: translateX(-40px); opacity:0; }
+  #view-story .wrap.slide-r { transform: translateX(40px); opacity:0; }
+  .st-head h2 { font-size:22px; line-height:1.3; margin-bottom:6px; }
+  .st-head p { color:var(--dim); font-size:14.5px; }
+  .st-bar { display:flex; gap:2px; height:14px; margin:14px 0 8px; }
+  .st-bar span { display:block; height:100%; border-radius:4px; min-width:3px; }
+  .st-legend { display:flex; flex-wrap:wrap; gap:6px 16px; font-size:12.5px; color:var(--text); }
+  .st-legend i { display:inline-block; width:10px; height:10px; border-radius:3px; margin-right:6px; vertical-align:-1px; }
+  .st-legend b { color:var(--dim); font-weight:500; margin-left:4px; }
+  .st-strip { display:flex; gap:2px; height:26px; margin-top:6px; }
+  .st-strip span { flex:1; border-radius:3px; background:var(--panel2); }
+  .st-hours { display:flex; font-size:11px; color:var(--dim); margin-top:4px; }
+  .st-hours span { flex:6; }
+  .st-table { width:100%; border-collapse:collapse; font-size:13.5px; }
+  .st-table th { text-align:left; color:var(--dim); font-weight:500; font-size:12px; padding:6px 8px; border-bottom:1px solid var(--line); }
+  .st-table td { padding:9px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+  .st-table td.num { white-space:nowrap; color:var(--text); }
+  .st-table .what { font-weight:500; }
+  .st-table .sub { color:var(--dim); font-size:12px; }
+  .st-kind { display:inline-block; font-size:11.5px; padding:1px 8px; border-radius:999px; border:1px solid var(--line); color:var(--text); white-space:nowrap; }
+  .st-kind i { display:inline-block; width:8px; height:8px; border-radius:2px; margin-right:5px; }
+  .st-ins { list-style:none; display:grid; gap:8px; }
+  .st-ins li { display:flex; gap:10px; padding:10px 12px; border-radius:10px; background:var(--panel2); line-height:1.45; }
+  .st-ins li.warn { box-shadow: inset 3px 0 0 var(--warn); }
+  .st-ins li.good { box-shadow: inset 3px 0 0 var(--accent2); }
+  .st-tip { font-size:15px; }
+  .st-tip b { color:var(--accent2); }
+  .st-grid { display:grid; grid-template-columns: 1.4fr 1fr; gap:16px; margin-top:16px; }
+  @media (max-width: 900px) { .st-grid { grid-template-columns: 1fr; } }
   select { background: var(--panel2); border: 1px solid var(--line); color: var(--text); border-radius: 10px; padding: 10px 14px; font: inherit; font-weight: 600; cursor: pointer; }
   select:focus { outline: none; border-color: var(--accent); }
   .chartbox { width: 100%; overflow-x: auto; }
@@ -162,6 +196,7 @@ enum DashboardHTML {
   <h1>🦜 Mitthu<span>AI</span></h1>
   <nav>
     <button id="tab-today" class="active" onclick="show('today')">Today</button>
+    <button id="tab-story" onclick="show('story')">Story</button>
     <button id="tab-trends" onclick="show('trends')">Trends</button>
     <button id="tab-search" onclick="show('search')">Search</button>
     <button id="tab-brain" onclick="show('brain')">Brain</button>
@@ -199,6 +234,47 @@ enum DashboardHTML {
     <div class="sechead"><h2>Timeline</h2><button class="btn small ghost" id="sortbtn" onclick="toggleSort()">Newest first ↓</button></div>
     <p class="hint" style="margin-bottom:8px">Tap a category chip on any row to teach MitthuAI. <b>That row</b> moves in full — every tab in it, and any stretch played fullscreen — so the donut and focus score above agree with what you just said, and identical activity within ±10 min follows it. Other days keep their own labels; tap them if you want them changed. The title also becomes a rule, so the same page is tagged on sight from now on.</p>
     <div id="timeline"><div class="empty">no activity logged for this day</div></div>
+  </div>
+</div>
+
+<div id="view-story" class="hidden">
+  <div class="st-nav">
+    <button class="btn ghost" title="Previous day (←)" onclick="storyShift(-1)">&larr;</button>
+    <div class="day" id="st-day">–</div>
+    <button class="btn ghost" title="Next day (→)" id="st-next" onclick="storyShift(1)">&rarr;</button>
+    <input type="date" id="st-pick" style="max-width:170px" onchange="loadStory(this.value)">
+    <button class="btn ghost small" onclick="loadStory(todayStr())">Today</button>
+    <span class="hint" style="margin-left:auto">Swipe or use ← → to move between days</span>
+  </div>
+  <div class="wrap" id="st-wrap">
+    <div class="card st-head">
+      <h2 id="st-headline">–</h2>
+      <p id="st-summary"></p>
+      <div class="st-bar" id="st-bar" role="img" aria-label="Time by kind of activity"></div>
+      <div class="st-legend" id="st-legend"></div>
+    </div>
+    <div class="card" style="margin-top:16px">
+      <div class="k" style="margin-bottom:4px">Your day, ten minutes at a time</div>
+      <div class="st-strip" id="st-strip"></div>
+      <div class="st-hours" id="st-hours"></div>
+    </div>
+    <div class="st-grid">
+      <div class="card">
+        <div class="k" style="margin-bottom:8px">What you did</div>
+        <table class="st-table">
+          <thead><tr><th>What</th><th>Kind</th><th>Time</th><th>When</th></tr></thead>
+          <tbody id="st-acts"></tbody>
+        </table>
+        <button class="btn ghost small" id="st-more" style="margin-top:10px" onclick="storyAll=!storyAll;renderStory()">Show more</button>
+      </div>
+      <div>
+        <div class="card">
+          <div class="k" style="margin-bottom:8px">What it says about your day</div>
+          <ul class="st-ins" id="st-ins"></ul>
+        </div>
+        <div class="card st-tip" style="margin-top:16px"><b>Try tomorrow:</b> <span id="st-tip"></span></div>
+      </div>
+    </div>
   </div>
 </div>
 
@@ -444,17 +520,115 @@ function catColor(c, i) { return CAT_COLORS[c] || PALETTE[(i||0) % PALETTE.lengt
 let CATEGORIES = ['Study','Entertainment','Work','Other'];
 
 function show(tab) {
-  ['today','trends','search','brain','history','rules','settings'].forEach(t => {
+  ['today','story','trends','search','brain','history','rules','settings'].forEach(t => {
     document.getElementById('view-' + t).classList.toggle('hidden', t !== tab);
     document.getElementById('tab-' + t).classList.toggle('active', t === tab);
   });
   if (tab === 'today') loadToday();
+  if (tab === 'story') loadStory(storyDate || todayStr());
   if (tab === 'trends') loadTrends();
   if (tab === 'brain') loadBrain();
   if (tab === 'history') loadHistory();
   if (tab === 'rules') loadRules();
   if (tab === 'settings') loadSettings();
 }
+
+// ---- Story: the day as activities -------------------------------------
+let storyDate = null, storyData = null, storyAll = false, storyBusy = false;
+function storyDayName(d) {
+  const dt = new Date(d + 'T12:00:00'), t = todayStr(), y = new Date(); y.setDate(y.getDate() - 1);
+  const name = dt.toLocaleDateString(undefined, {weekday:'long', day:'numeric', month:'short'});
+  return d === t ? 'Today · ' + name : d === todayStr(y) ? 'Yesterday · ' + name : name;
+}
+function hm(ts) { return new Date(ts*1000).toLocaleTimeString([], {hour:'numeric', minute:'2-digit'}); }
+async function loadStory(d, dir) {
+  if (d > todayStr()) return;
+  storyDate = d; storyAll = false;
+  document.getElementById('st-pick').value = d;
+  document.getElementById('st-day').textContent = storyDayName(d);
+  document.getElementById('st-next').disabled = d >= todayStr();
+  const wrap = document.getElementById('st-wrap');
+  if (dir) wrap.classList.add(dir > 0 ? 'slide-l' : 'slide-r');
+  try { storyData = await api('/api/story?date=' + d); } catch (e) { storyData = null; }
+  if (storyDate !== d) return;            // a newer day was asked for meanwhile
+  renderStory();
+  wrap.classList.remove('slide-l', 'slide-r');
+}
+function storyShift(n) {
+  const dt = new Date((storyDate || todayStr()) + 'T12:00:00');
+  dt.setDate(dt.getDate() + n);
+  loadStory(todayStr(dt), n);
+}
+function renderStory() {
+  const s = storyData;
+  const $ = id => document.getElementById(id);
+  if (!s || s.empty) {
+    $('st-headline').textContent = s ? s.headline : 'Could not load this day.';
+    ['st-summary','st-bar','st-legend','st-strip','st-hours','st-acts','st-ins','st-tip'].forEach(i => $(i).innerHTML = '');
+    $('st-more').style.display = 'none';
+    return;
+  }
+  const K = {}; s.kinds.forEach(k => K[k.id] = k);
+  $('st-headline').textContent = s.headline;
+  $('st-summary').textContent = s.summary;
+  // Share of the day by kind: one stacked bar, 2px gaps, legend with minutes.
+  const shown = s.kinds.filter(k => k.secs >= 60);
+  $('st-bar').innerHTML = shown.map(k =>
+    '<span style="flex:' + k.secs + ';background:' + k.color + '" title="' + esc(k.label) + ': ' + fmtDur(k.secs) + '"></span>').join('');
+  $('st-legend').innerHTML = shown.slice().sort((a,b) => b.secs - a.secs).map(k =>
+    '<span><i style="background:' + k.color + '"></i>' + esc(k.label) + '<b>' + fmtDur(k.secs) + '</b></span>').join('');
+  // Ten-minute strip.
+  $('st-strip').innerHTML = s.slots.map(x => {
+    const k = K[x.kind];
+    const tip = hm(x.ts) + (k ? ' — ' + k.label : x.secs > 0 ? ' — a little of everything' : ' — away');
+    return '<span title="' + esc(tip) + '"' + (k ? ' style="background:' + k.color + '"' : '') + '></span>';
+  }).join('');
+  const hours = [];
+  for (let i = 0; i < s.slots.length; i += 6) hours.push('<span>' + new Date(s.slots[i].ts*1000).toLocaleTimeString([], {hour:'numeric'}) + '</span>');
+  $('st-hours').innerHTML = hours.join('');
+  // Activities.
+  const acts = s.activities.filter(a => a.secs >= 60);
+  const list = storyAll ? acts : acts.slice(0, 10);
+  $('st-acts').innerHTML = list.map(a => {
+    const k = K[a.kind] || K.other;
+    const span = (a.last - a.first) < 1800 ? hm(a.first) + ' – ' + hm(a.last) : hm(a.first) + ' – ' + hm(a.last);
+    const visits = a.visits > 1 ? a.visits + ' visits' : 'one go';
+    return '<tr><td><div class="what">' + esc(a.label) + '</div><div class="sub">' + esc(a.app) + '</div></td>' +
+      '<td><span class="st-kind"><i style="background:' + k.color + '"></i>' + esc(k.label) + '</span></td>' +
+      '<td class="num">' + fmtDur(a.secs) + '</td>' +
+      '<td class="num">' + span + '<div class="sub">' + visits + '</div></td></tr>';
+  }).join('');
+  $('st-more').style.display = acts.length > 10 ? '' : 'none';
+  $('st-more').textContent = storyAll ? 'Show fewer' : 'Show all ' + acts.length;
+  $('st-ins').innerHTML = s.insights.map(i =>
+    '<li class="' + esc(i.tone) + '"><span>' + esc(i.icon) + '</span><span>' + esc(i.text) + '</span></li>').join('');
+  $('st-tip').textContent = s.tip;
+}
+// Arrow keys and a two-finger swipe move between days while Story is open.
+document.addEventListener('keydown', e => {
+  if (document.getElementById('view-story').classList.contains('hidden')) return;
+  if (['INPUT','TEXTAREA','SELECT'].includes(document.activeElement.tagName)) return;
+  if (e.key === 'ArrowLeft') storyShift(-1);
+  if (e.key === 'ArrowRight') storyShift(1);
+});
+(function () {
+  let acc = 0, lock = 0, tx = null;
+  const view = () => document.getElementById('view-story');
+  window.addEventListener('wheel', e => {
+    if (view().classList.contains('hidden') || Math.abs(e.deltaX) < Math.abs(e.deltaY)) return;
+    const now = Date.now();
+    if (now < lock) { e.preventDefault(); return; }
+    acc += e.deltaX;
+    if (Math.abs(acc) > 120) { storyShift(acc > 0 ? 1 : -1); acc = 0; lock = now + 700; }
+    e.preventDefault();
+  }, {passive:false});
+  window.addEventListener('touchstart', e => { tx = e.touches[0].clientX; }, {passive:true});
+  window.addEventListener('touchend', e => {
+    if (tx === null || view().classList.contains('hidden')) return;
+    const dx = e.changedTouches[0].clientX - tx; tx = null;
+    if (Math.abs(dx) > 60) storyShift(dx < 0 ? 1 : -1);
+  }, {passive:true});
+})();
 
 function renderDonut(cats, svgId, legendId) {
   const svg = document.getElementById(svgId || 'donut');
@@ -1267,7 +1441,7 @@ function updateDot(paused) {
 }
 
 // A reminder click opens "/#brain" — land on that tab.
-if (['brain','history','search','trends','rules','settings'].includes(location.hash.slice(1))) show(location.hash.slice(1));
+if (['story','brain','history','search','trends','rules','settings'].includes(location.hash.slice(1))) show(location.hash.slice(1));
 else loadToday();
 api('/api/rules').then(r => { if (r.categories && r.categories.length) CATEGORIES = r.categories; }).catch(()=>{});
 api('/api/status').then(s => {
