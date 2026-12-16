@@ -346,6 +346,7 @@ final class PetView: SCNView {
     var dragAlways=false    // Mitthu can be dragged even when it isn't walking around
     var onMove:(()->Void)?
     var onClick:(()->Void)?
+    var onDoubleClick:(()->Void)?
     private var origin:NSPoint?
     private var moved=false
     private enum Activity { case rest, walk, play, nap }
@@ -479,7 +480,7 @@ final class PetView: SCNView {
         origin=nil
         if !moved && animate {lastTap=CACurrentMediaTime()}
         if resident {rest(10)}
-        if !moved {onClick?()}
+        if !moved { if event.clickCount >= 2, let d=onDoubleClick {d()} else if event.clickCount == 1 {onClick?()} }
     }
     deinit { ticker?.invalidate() }
 }

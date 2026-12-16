@@ -106,13 +106,20 @@ final class Api {
                            "paused": b.paused, "sentToday": b.sentToday,
                            "deadlines": snap.deadlines.count, "revisions": snap.revisions.count],
                 "smartPick": b.smartPick, "held": b.heldToday, "provider": b.providerName,
-                "scanProvider": b.providerName(b.settings.scanProvider), "memory": b.memoryRows(), "today": b.todayView(),
+                "scanProvider": b.providerName(b.settings.scanProvider), "memory": b.memoryRows(), "today": b.todayView(), "aiTold": b.aboutForAI, "lastRecap": b.lastRecap, "lines": b.preparedLines(),
                 "aiReady": AIStory.isReady, "aiModel": Config.shared.aiModel,
             ]), [:])
 
         case ("GET", "/api/mitthu/log"):
             let rows = MitthuBrain.shared.logRows(kind: req.query["kind"], limit: Int(req.query["limit"] ?? "") ?? 150)
             return ("200 OK", ct, Api.json(["rows": rows, "provider": MitthuBrain.shared.providerName]), [:])
+
+        case ("GET", "/api/mitthu/insights"):
+            let days = Int(req.query["days"] ?? "") ?? 30
+            let today = MitthuBrain.shared.todayView()
+            return ("200 OK", ct, Api.json(["rows": MitthuBrain.shared.insights(days: days),
+                                            "due": today["deadlines"] ?? [], "revisions": today["revisions"] ?? [],
+                                            "priority": MitthuBrain.shared.priority, "smart": MitthuBrain.shared.settings.smart]), [:])
 
         case ("GET", "/api/mitthu/claude"):
             return ("200 OK", ct, Api.json(ClaudeCode.status(path: MitthuBrain.shared.settings.claudePath)), [:])
@@ -145,6 +152,22 @@ final class Api {
             case "ask_priority":
                 var c = b.settings; c.askedPriority = false; b.save(c)
                 DispatchQueue.main.async { Mitthu.shared.askPriorityIfNeeded() }
+            case "titles":
+                let n = b.shortenTitles()
+                let rows = MitthuBrain.shared.store?.db.query("SELECT t.fact_id, f.title AS orig, t.short FROM mitthu_titles t JOIN facts f ON f.id = t.fact_id ORDER BY t.ts DESC LIMIT 30") ?? []
+                return ("200 OK", ct, Api.json(["ok": true, "saved": n, "titles": rows]), [:])
+            case "ask":
+                let r = b.askAnything(body["question"] as? String ?? "")
+                return ("200 OK", ct, Api.json(["ok": r.error == nil, "answer": r.answer, "error": r.error ?? "",
+                                                "items": r.items.map { ["id": $0.id, "title": $0.title, "url": $0.url] }]), [:])
+            case "prepare":
+                let n = b.prepareLines()
+                return ("200 OK", ct, Api.json(["ok": true, "saved": n]), [:])
+            case "recap":
+                let kind = (body["kind"] as? String) == "month" ? "month" : "week"
+                let note = b.recap(kind: kind, date: Story.isoToday())
+                if let n = note { DispatchQueue.main.async { Mitthu.shared.say(n) } }
+                return ("200 OK", ct, Api.json(["ok": note != nil, "text": note?.text ?? ""]), [:])
             case "followup":
                 let id = (body["id"] as? Int).map(Int64.init)
                 var ok = false
@@ -280,8 +303,24 @@ final class Api {
             guard to > from, to - from <= 400 * 86400 else {
                 return ("400 Bad Request", ct, Api.json(["error": "bad range"]), [:])
             }
-            return ("200 OK", ct, Api.json(["from": from, "to": to,
-                                            "items": store.history(from: from, to: to)]), [:])
+            // Every item links to where it came from (not back to this dashboard),
+            // and Mitthu's steps ride along, each linked to its item.
+            let items = store.history(from: from, to: to).map { it -> [String: Any] in
+                var it = it
+                var url = it["url"] as? String ?? ""
+                if url.isEmpty, let fid = it["fact_id"] as? Int {
+                    url = store.db.query("SELECT url FROM facts WHERE id = ?", [fid]).first?.str("url") ?? ""
+                }
+                it["url"] = ReminderScheduler.bestLink(url, title: it["title"] as? String ?? "", store: store)
+                if let n = it["note"] as? String { it["note"] = n.replacingOccurrences(of: "from from ", with: "from ") }
+                return it
+            }
+            let steps = MitthuBrain.shared.historySteps(from: from, to: to).map { st -> [String: Any] in
+                var st = st
+                st["url"] = ReminderScheduler.bestLink(st["url"] as? String ?? "", title: st["item"] as? String ?? "", store: store)
+                return st
+            }
+            return ("200 OK", ct, Api.json(["from": from, "to": to, "items": items, "mitthu": steps]), [:])
 
         case ("GET", "/api/calendar.ics"):
             // iCalendar feed of the upcoming schedule, for Google/Apple/Outlook.

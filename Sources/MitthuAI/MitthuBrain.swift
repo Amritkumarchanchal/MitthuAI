@@ -36,7 +36,7 @@ struct MitthuSettings: Codable, Equatable {
     // On the desktop
     var visible = true              // keep Mitthu on the desktop
     var petName = "Mitthu"
-    var name = "friend"             // what Mitthu calls you
+    var name = ""                   // what Mitthu calls you; empty = it asks once
     var pet = "🦜"
     var position = "bottom-right"   // bottom-right, bottom-left, top-right, top-left
     var size = 2                    // 1 small, 2 medium, 3 large
@@ -75,6 +75,11 @@ struct MitthuSettings: Codable, Equatable {
     var followUpDays = 3
     var followUpsPerDay = 3
     var rewatchNudges = true        // "you missed your 2nd rewatch of …"
+    var askCategory = true          // "45 min on “Claude” — what was it?" after N minutes of Other
+    var askCategoryMinutes = 30
+    var recaps = true               // weekly (Sunday evening) and monthly (last day) achievements
+    var aiContext = ""              // about you, in your words — every AI request gets it
+    var aiWrites = true             // the AI writes Mitthu's questions ahead of time; stored, shown when due
     var askVideos = true            // "was this video study, work or fun?" — one click, for videos it isn't sure of
     var askUnsure = true            // ask only when unsure about something it found (a date, whether it's yours)
     var askQuestions = false        // your own check-in questions below — off unless you want them
@@ -175,7 +180,7 @@ struct MitthuSettings: Codable, Equatable {
             v.range(of: #"^([01]\d|2[0-3]):[0-5]\d$"#, options: .regularExpression) != nil ? v : d
         }
         s.petName = String(s.petName.trimmingCharacters(in: .whitespaces).prefix(24)); if s.petName.isEmpty { s.petName = "Mitthu" }
-        s.name = String(s.name.trimmingCharacters(in: .whitespaces).prefix(24)); if s.name.isEmpty { s.name = "friend" }
+        s.name = String(s.name.trimmingCharacters(in: .whitespaces).prefix(24)); if s.name.lowercased() == "friend" { s.name = "" }
         if !mitthuPets.contains(s.pet) { s.pet = "🦜" }
         if !["bottom-right", "bottom-left", "top-right", "top-left"].contains(s.position) { s.position = "bottom-right" }
         s.size = max(1, min(3, s.size))
@@ -195,6 +200,8 @@ struct MitthuSettings: Codable, Equatable {
         s.scanEvery = max(15, min(720, s.scanEvery))
         if !["claude", "ai"].contains(s.scanProvider) { s.scanProvider = "ai" }
         s.questionsPerDay = max(1, min(6, s.questionsPerDay))
+        s.askCategoryMinutes = max(15, min(180, s.askCategoryMinutes))
+        s.aiContext = String(s.aiContext.prefix(800))
         s.followUpDays = max(1, min(14, s.followUpDays)); s.followUpsPerDay = max(1, min(8, s.followUpsPerDay))
         s.questions = s.questions.map { q in
             var q = q
@@ -270,6 +277,9 @@ final class MitthuBrain {
         var qToday = 0
         var fToday = 0                          // follow-ups asked today
         var vToday = 0                          // video questions asked today
+        var recap: [String: String] = [:]       // the last recap: kind, title, text, at
+        var prepAt = 0.0                        // last time the AI wrote lines ahead
+        var titlesAt = 0.0                      // last time the AI shortened titles
         var scanAfter: Int64 = 0                // last captured-text chunk the AI has read
         var scanAt = 0.0
         var unsure: [String: String] = [:]      // fact id → the question to ask about it
@@ -292,6 +302,15 @@ final class MitthuBrain {
         // What you told Mitthu: plans (when you'll study or work) and notes.
         // Exams, deadlines and tasks go to Brain like everything else; a row
         // here points at them so "What Mitthu knows" lists it all.
+        store.db.run("""
+            CREATE TABLE IF NOT EXISTS mitthu_titles (
+              fact_id INTEGER PRIMARY KEY, orig TEXT NOT NULL, short TEXT NOT NULL, ts REAL NOT NULL)
+            """)
+        store.db.run("""
+            CREATE TABLE IF NOT EXISTS mitthu_lines (
+              key TEXT PRIMARY KEY, text TEXT NOT NULL, created_ts REAL NOT NULL, facts TEXT)
+            """)
+        store.db.run("DELETE FROM mitthu_lines WHERE created_ts < ?", [Date().timeIntervalSince1970 - 4 * 86400])
         store.db.run("""
             CREATE TABLE IF NOT EXISTS mitthu_memory (
               id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL NOT NULL, question TEXT, answer TEXT,
@@ -399,7 +418,7 @@ final class MitthuBrain {
               AND due_ts IS NOT NULL AND due_ts <= ?
             ORDER BY due_ts ASC LIMIT 12
             """, [nowTs + 7 * 86400]) {
-            s.deadlines.append((Int64(f.int("id")), ReminderScheduler.chatListClean(f.str("title")),
+            s.deadlines.append((Int64(f.int("id")), shortTitle(Int64(f.int("id")), f.str("title")),
                                 f.double("due_ts"), f.str("kind"), f.str("source"), f.str("url")))
         }
         for r in store.db.query("""
@@ -477,7 +496,7 @@ final class MitthuBrain {
         var tomorrow = "nothing due"
         if let d = dueTomorrow.first { tomorrow = "“\(short(d.title))” is due" + (dueTomorrow.count > 1 ? " (+\(dueTomorrow.count - 1) more)" : "") }
         return [
-            "name": settings.name, "pet": settings.petName,
+            "name": hasName ? settings.name : "", "pet": settings.petName,
             "goal": goal, "progress": Story.dur(s.progress), "work": Story.dur(s.work), "plan": plan,
             "study": Story.dur(s.study), "chat": Story.dur(s.chat), "fun": Story.dur(s.fun),
             "bestFocus": s.bestFocus > 0 ? Story.dur(s.bestFocus) : "none yet", "switches": String(s.switches),
@@ -487,8 +506,24 @@ final class MitthuBrain {
         ]
     }
 
+    /// "{name}" filled in — or, with no name yet, taken out cleanly:
+    /// "Morning, {name}!" → "Morning!", "Hey {name}, just…" → "Hey, just…".
+    static func nameless(_ text: String, name: String) -> String {
+        guard text.contains("{name}") else { return text }
+        if !name.isEmpty { return text.replacingOccurrences(of: "{name}", with: name) }
+        var t = text
+        for (pat, with) in [(",\\s*\\{name\\}", ""), ("\\s+\\{name\\}", ""), ("\\{name\\}[,!]?\\s*", "")] {
+            t = t.replacingOccurrences(of: pat, with: with, options: .regularExpression)
+        }
+        return t
+    }
+    var hasName: Bool { !settings.name.isEmpty && settings.name.lowercased() != "friend" }
+    func named(_ t: String) -> String { MitthuBrain.nameless(t, name: hasName ? settings.name : "") }
+    /// For prompts: the name to use, or not to make one up.
+    var callThem: String { hasName ? "call them \(settings.name)" : "you don't know their name yet: use no name, and never call them \"friend\"" }
+
     static func fill(_ text: String, _ f: [String: String]) -> String {
-        var out = text
+        var out = nameless(text, name: f["name"] ?? "")
         for (k, v) in f { out = out.replacingOccurrences(of: "{\(k)}", with: v) }
         return out
     }
@@ -533,7 +568,7 @@ final class MitthuBrain {
             let now = Date().timeIntervalSince1970
             state = State(day: day, pause: state.pause, smartAt: state.smartAt, smartSum: state.smartSum,
                           smartPick: state.smartPick, noise: state.noise.filter { $0.value > now },
-                          asked: state.asked, scanAfter: state.scanAfter, scanAt: state.scanAt, unsure: state.unsure, x: state.x, y: state.y)
+                          asked: state.asked, recap: state.recap, titlesAt: state.titlesAt, scanAfter: state.scanAfter, scanAt: state.scanAt, unsure: state.unsure, x: state.x, y: state.y)
         }
     }
 
@@ -600,8 +635,8 @@ final class MitthuBrain {
         if let n = planStart(now) { return n }
         // Follow-ups are about your own deadlines: they skip the gap and the
         // daily limit, but not pause, active hours or you being away.
-        if canAsk(now), let n = followUpDue(now) ?? rewatchDue(now) ?? videoDue(now) {
-            if n.question?.hasPrefix("video:") == true { state.vToday += 1 } else { state.fToday += 1 }
+        if canAsk(now), let n = nameDue(now) ?? followUpDue(now) ?? rewatchDue(now) ?? videoDue(now) ?? categoryDue(now) {
+            if n.question?.hasPrefix("video:") == true || n.question?.hasPrefix("tag:") == true { state.vToday += 1 } else { state.fToday += 1 }
             state.last = now.timeIntervalSince1970
             persist()
             log("question", title: n.text, factId: n.factId)
@@ -654,7 +689,7 @@ final class MitthuBrain {
                               text: MitthuBrain.fill(m.text, fields(s, value: v, what: w)), effect: MitthuBrain.effects[id])
         }
         return MitthuNote(id: "test", label: settings.petName.uppercased(),
-                          text: "Hi \(settings.name)! I'm \(settings.petName). Click me any time for today.", effect: "quest")
+                          text: "Hi {name}! I'm \(settings.petName). Click me any time for today.", effect: "quest")
     }
 
     func markSaid() {
@@ -675,7 +710,7 @@ final class MitthuBrain {
         store?.db.run("""
             INSERT INTO mitthu_log (ts, kind, title, said, provider, input, output, decision, error, ms, fact_id)
             VALUES (?,?,?,?,?,?,?,?,?,?,?)
-            """, [Date().timeIntervalSince1970, kind, String(title.prefix(200)), said, provider,
+            """, [Date().timeIntervalSince1970, kind, String(named(title).prefix(200)), named(said), provider,
                   String(input.prefix(8000)), String(output.prefix(8000)), dec, error, ms, factId])
     }
 
@@ -683,7 +718,7 @@ final class MitthuBrain {
         guard let store = store else { return [] }
         let kinds: [String]
         switch kind ?? "" {
-        case "ai": kinds = ["smart", "review", "held"]
+        case "ai": kinds = ["smart", "review", "held", "scan", "prep", "recap", "ask"]
         case "reminders": kinds = ["review", "reminder", "held"]
         case "said": kinds = ["said", "choice"]
         default: kinds = []
@@ -711,7 +746,7 @@ final class MitthuBrain {
         let f = DateFormatter(); f.dateFormat = "EEE d MMM, h:mm a"
         let names = ["study": "study", "build": "coding", "work": "work", "plan": "planning", "chat": "chat",
                      "fun": "entertainment", "shop": "shopping", "other": "other"]
-        var out = ["Now: \(f.string(from: now)). Name: \(settings.name). They are \(whoFor)."]
+        var out = ["Now: \(f.string(from: now)). \(hasName ? "Name: \(settings.name)." : "Name: not known yet (use none).") They are \(whoFor)."]
         let kinds = s.kinds.filter { $0.value >= 60 }.sorted { $0.value > $1.value }
             .map { "\(names[$0.key] ?? $0.key) \(Story.dur($0.value))" }.joined(separator: ", ")
         out.append("Today on screen \(Story.dur(s.active)): \(kinds.isEmpty ? "nothing yet" : kinds). Best focus \(s.bestFocus > 0 ? Story.dur(s.bestFocus) + " on " + String(s.bestFocusWhat.prefix(50)) : "none"). App switches \(s.switches).")
@@ -767,6 +802,27 @@ final class MitthuBrain {
         return out.joined(separator: "\n")
     }
 
+    /// What every AI request is told about MitthuAI's data and about you —
+    /// shown word for word in Settings → Pet → "What the AI is told".
+    static let glossary = """
+        How to read this data (from MitthuAI, an app on the user's Mac that notes what's on screen): \
+        kinds of time — study (courses, lectures, revision, practice questions), coding (building software), work (job tasks, documents, meetings), \
+        planning (notes, calendars, task tools, this app), chat (messaging), entertainment (videos for fun, films, games, social feeds), shopping, other (couldn't tell). \
+        A focus block is a stretch on one kind of thing without long breaks; best focus is the longest. \
+        Deadlines are found automatically in mail, web pages and documents, or told by the user; "seen in" says where. \
+        Revisions are rewatch steps for study videos, spaced 1, 3, 7, 14 and 30 days apart. "Done" means the user marked it done. All times are the user's local time.
+        """
+
+    var aboutForAI: String {
+        var out = [MitthuBrain.glossary]
+        let me = settings.aiContext.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !me.isEmpty { out.append("About the user, in their own words: \(me)") }
+        if let rows = store?.db.query("SELECT app, title_pattern, category FROM rules WHERE title_pattern != '' ORDER BY id DESC LIMIT 15"), !rows.isEmpty {
+            out.append("Their own tags (title contains → kind): " + rows.map { "“\($0.str("title_pattern").prefix(40))” → \($0.str("category"))" }.joined(separator: "; "))
+        }
+        return out.joined(separator: "\n")
+    }
+
     var smartSystem: String {
         """
         You are \(settings.petName), a small parrot that lives on the user's Mac desktop and keeps them on track. The user is \(whoFor). \
@@ -779,6 +835,7 @@ final class MitthuBrain {
         "important": [ids of the deadlines that look real and important], "why": "one short line: your reasoning", \
         "insight": "always fill, max 30 words — \(priority == "work" ? "a practical suggestion from what they worked on this week and their deadlines: what to do next, and what's slipping" : priority == "study" ? "connect the dots between what they studied today and this week: how the topics link, a gap, and what to revise or learn next" : "connect the dots between their study and work this week: how topics link, what's slipping, what to do next")", \
         "tracks": [{"id": deadline id, "status": "on track|behind|at risk", "note": "max 8 words, from time left and time spent on related things"}]}
+        \(aboutForAI)
         """
     }
 
@@ -840,8 +897,10 @@ final class MitthuBrain {
             return (nil, r)
         }
         let note = smartNote(a, sum: sum, snapshot: s)
+        var dec = a
+        dec["priority"] = priority
         log("smart", title: note == nil ? "Smart check — nothing worth saying" : "Smart check — said something",
-            said: note?.text ?? "", provider: r.provider, input: digest, output: r.raw, decision: a, ms: r.ms, factId: note?.factId)
+            said: note?.text ?? "", provider: r.provider, input: digest, output: r.raw, decision: dec, ms: r.ms, factId: note?.factId)
         return (note, r)
     }
 
@@ -852,10 +911,10 @@ final class MitthuBrain {
         state.smartSum = sum
         let say = (a["say"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let about = a["about"] as? String ?? "none"
-        let important = (a["important"] as? [Any] ?? []).compactMap { ($0 as? Int).map(Int64.init) ?? ($0 as? Double).map { Int64($0) } }
+        let important = MitthuBrain.ids(a["important"])
         let names = s.deadlines.filter { important.contains($0.id) }.map { $0.title }
         for t in (a["tracks"] as? [[String: Any]] ?? []) {
-            guard let id = (t["id"] as? Int).map(String.init) ?? (t["id"] as? Double).map({ String(Int($0)) }) else { continue }
+            guard let id = MitthuBrain.ids([t["id"] as Any]).first.map({ String($0) }) else { continue }
             state.tracks[id] = ["status": t["status"] as? String ?? "", "note": t["note"] as? String ?? ""]
         }
         state.smartPick = ["say": say, "about": about, "why": a["why"] as? String ?? "",
@@ -931,7 +990,7 @@ final class MitthuBrain {
             let what = p.kind == "work_plan" ? "work" : "study"
             let late = ts - p.start > 600
             let text = late ? "⏰ Your \(what) time on “\(p.title)” started at \(MitthuBrain.range(p.start, p.end).components(separatedBy: "–")[0]) — still on?"
-                            : "⏰ \(what.capitalized) time: “\(p.title)”, \(MitthuBrain.range(p.start, p.end)). Ready, \(settings.name)?"
+                            : "⏰ \(what.capitalized) time: “\(p.title)”, \(MitthuBrain.range(p.start, p.end)). Ready, {name}?"
             log("plan", title: "Plan started: \(p.title)", said: text)
             return MitthuNote(id: "plan", label: what == "work" ? "WORK TIME" : "STUDY TIME", text: text, effect: "quest", urgent: true)
         }
@@ -948,7 +1007,7 @@ final class MitthuBrain {
                 state.said.append("planEnd:\(p.id)")
                 let g = planProgress(p, now: now)
                 let share = g.on / max(1, p.end - p.start)
-                let text = share >= 0.5 ? "✅ \(what.capitalized) time done — \(Story.dur(g.on)) on “\(p.title)”. Well done, \(settings.name)!"
+                let text = share >= 0.5 ? "✅ \(what.capitalized) time done — \(Story.dur(g.on)) on “\(p.title)”. Well done, {name}!"
                     : "🌱 \(what.capitalized) time for “\(p.title)” is over — \(Story.dur(g.on)) on it. Want to tell me a new time? Click me."
                 state.last = ts; state.count += 1; persist()
                 log("plan", title: "Plan ended: \(p.title)", said: text, decision: ["on": Int(g.on), "off": Int(g.off)])
@@ -1032,8 +1091,11 @@ final class MitthuBrain {
             "priority": priority, "auto": settings.priority == "auto", "goal": goal,
             "progress": Story.dur(s.progress), "barsTitle": b.title,
             "bars": b.rows.map { ["label": $0.label, "kind": $0.kind, "secs": Int($0.secs), "dur": Story.dur($0.secs)] },
-            "deadlines": tr.map { ["id": $0.id, "title": $0.title, "due": $0.due, "left": $0.left, "spent": Story.dur($0.spent),
-                                   "spentSecs": Int($0.spent), "status": $0.status, "note": $0.note] },
+            "deadlines": tr.map { t -> [String: Any] in
+                let row = store?.db.query("SELECT url, title FROM facts WHERE id = ?", [t.id]).first
+                return ["id": t.id, "title": t.title, "due": t.due, "left": t.left, "spent": Story.dur(t.spent),
+                        "url": ReminderScheduler.bestLink(row?.str("url") ?? "", title: row?.str("title") ?? t.title, store: store),
+                        "kind": t.kind, "spentSecs": Int(t.spent), "status": t.status, "note": t.note] },
             "revisions": s.revisions.map { ["title": $0.title, "step": $0.step] },
             "plans": plansToday(Date()).map { ["title": $0.title, "kind": $0.kind, "range": MitthuBrain.range($0.start, $0.end)] },
             "insight": pick["insight"] ?? "", "insightAt": pick["at"] ?? "",
@@ -1059,7 +1121,7 @@ final class MitthuBrain {
     /// The follow-up for one Brain item, worded by where it stands.
     func followUpNote(_ r: [String: Any]) -> MitthuNote {
         let id = Int64(r.int("id")), due = r.double("due_ts"), created = r.double("created_ts")
-        let title = ReminderScheduler.chatListClean(r.str("title"))
+        let title = shortTitle(id, r.str("title"))
         let src = ReminderScheduler.splitSource(r.str("source"))
         let seen = src.app == "Mitthu" ? "You told me on \(MitthuBrain.day(created))."
             : src.app.lowercased() == "dashboard" ? "You added it on \(MitthuBrain.day(created))."
@@ -1067,12 +1129,14 @@ final class MitthuBrain {
         let now = Date().timeIntervalSince1970
         let text: String
         if due < now {
-            text = "Quick follow-up, \(settings.name) 👋 “\(title.prefix(70))” was due \(MitthuBrain.when(due) == "overdue" ? MitthuBrain.day(due) : MitthuBrain.when(due)). Did you get it done?"
+            text = "Quick follow-up, {name} 👋 “\(title.prefix(70))” was due \(MitthuBrain.when(due) == "overdue" ? MitthuBrain.day(due) : MitthuBrain.when(due)). Did you get it done?"
         } else {
-            text = "Hey \(settings.name), just a follow-up 👋 “\(title.prefix(70))” is due \(MitthuBrain.when(due)) — \(MitthuBrain.left(due)). \(seen) Done already?"
+            text = "Hey {name}, just a follow-up 👋 “\(title.prefix(70))” is due \(MitthuBrain.when(due)) — \(MitthuBrain.left(due)). \(seen) Done already?"
         }
-        return MitthuNote(id: "question", label: due < now ? "DID YOU DO IT?" : "FOLLOW-UP", text: text, effect: "quest", factId: id,
-                          url: r.str("url").isEmpty ? nil : r.str("url"),
+        let written = line("follow:\(id):\(due < now ? "after" : "before")")
+        return MitthuNote(id: "question", label: due < now ? "DID YOU DO IT?" : "FOLLOW-UP",
+                          text: written.map { "\($0) (\(MitthuBrain.left(due)))" } ?? text, effect: "quest", factId: id,
+                          url: { let u = ReminderScheduler.bestLink(r.str("url"), title: r.str("title"), store: store); return u.isEmpty ? nil : u }(),
                           app: ["mitthu", "dashboard"].contains(src.app.lowercased()) ? nil : src.app,
                           urgent: true, question: "follow:\(id)")
     }
@@ -1130,7 +1194,7 @@ final class MitthuBrain {
             let title = Extractors.pageTitle(app: r.str("source"), title: r.str("title"), store: store)
             var url = r.str("url")
             if url.isEmpty && r.str("detail").hasPrefix("http") { url = r.str("detail") }
-            let text = "📚 You missed your \(MitthuBrain.ordinals[min(step, 7)]) rewatch of “\(title.prefix(70))” — it was due \(MitthuBrain.day(r.double("fire_ts"))). A quick rewatch now keeps it fresh?"
+            let text = line("rewatch:\(rid)") ?? "📚 You missed your \(MitthuBrain.ordinals[min(step, 7)]) rewatch of “\(title.prefix(70))” — it was due \(MitthuBrain.day(r.double("fire_ts"))). A quick rewatch now keeps it fresh?"
             return MitthuNote(id: "question", label: "REWATCH", text: text, effect: "comeback", factId: Int64(r.int("id")),
                               url: url.isEmpty ? nil : url, app: ReminderScheduler.splitSource(r.str("source")).app,
                               urgent: true, question: "rewatch:\(rid)")
@@ -1213,7 +1277,7 @@ final class MitthuBrain {
                 default: return "entertainment — no revisions"
                 }
             }()
-            let text = "🎬 You watched “\(title.prefix(70))” for \(Story.dur(r.double("watch_secs"))) today. I counted it as \(guess). Was it study, work or fun?"
+            let text = line("video:\(id)") ?? "🎬 You watched “\(title.prefix(70))” for \(Story.dur(r.double("watch_secs"))) today. I counted it as \(guess). Was it study, work or fun?"
             return MitthuNote(id: "question", label: "ONE CLICK", text: text, effect: "quest", factId: id,
                               url: url.hasPrefix("http") ? url : nil, app: app, urgent: true, question: key)
         }
@@ -1246,6 +1310,465 @@ final class MitthuBrain {
         return reply
     }
 
+    // MARK: Your name
+
+    /// No name yet: ask once (again in 2 days if you say Later).
+    private func nameDue(_ now: Date) -> MitthuNote? {
+        guard !hasName, now.timeIntervalSince1970 - (state.asked["name"] ?? 0) >= 2 * 86400 else { return nil }
+        state.asked["name"] = now.timeIntervalSince1970
+        return MitthuNote(id: "question", label: "HI, I'M \(settings.petName.uppercased())", text: "🦜 What should I call you?",
+                          effect: "quest", urgent: true, question: "name")
+    }
+
+    func setName(_ raw: String) -> String {
+        var n = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        for p in ["call me ", "my name is ", "i'm ", "i am ", "it's ", "its "] where n.lowercased().hasPrefix(p) { n = String(n.dropFirst(p.count)) }
+        n = String(n.trimmingCharacters(in: CharacterSet(charactersIn: " .!,\"'")).prefix(24))
+        guard !n.isEmpty, n.lowercased() != "friend" else { return "" }
+        n = n.prefix(1).uppercased() + n.dropFirst()
+        var s = settings; s.name = n; save(s)
+        log("answer", title: "Your name: \(n)", said: n)
+        return "Nice to meet you, \(n)! 🦜 I'll call you that. You can change it in Settings → Pet."
+    }
+
+    // MARK: What was this? (long stretches of Other)
+
+    /// N+ minutes today on something MitthuAI is unsure of (Other), or on
+    /// something new — not seen in the last 30 days — even if it guessed.
+    /// No rule covers it yet. One click, remembered as a rule.
+    private func categoryDue(_ now: Date) -> MitthuNote? {
+        guard settings.askCategory, state.vToday < 3, let store = store else { return nil }
+        let s = snapshot(now: now)
+        let day = Story.isoDay(now)
+        let dayStart = Calendar.current.startOfDay(for: now).timeIntervalSince1970
+        let todayEvents = Story.events(store: store, from: dayStart, to: now.timeIntervalSince1970)
+        let names = ["study": "Study", "work": "Work", "build": "Work (coding)", "plan": "Planning", "fun": "Entertainment", "shop": "Shopping"]
+        for a in s.acts where a.secs >= Double(settings.askCategoryMinutes) * 60 && !a.label.isEmpty && a.kind != "chat" {
+            let key = "tag:\(day):\(a.label)"
+            guard state.asked[key] == nil else { continue }
+            let app = todayEvents.first { $0.label == a.label }?.app ?? ""
+            if store.ruleCategory(app: app, title: a.label) != nil { continue }   // you already said
+            let unsure = a.kind == "other"
+            let new = store.db.query("""
+                SELECT 1 FROM events WHERE app = ? AND title LIKE ? AND ts_start BETWEEN ? AND ? LIMIT 1
+                """, [app, "%" + String(a.label.prefix(50)) + "%", dayStart - 30 * 86400, dayStart]).isEmpty
+            guard unsure || new else { continue }
+            state.asked[key] = now.timeIntervalSince1970
+            let text = unsure
+                ? "🤔 You spent \(Story.dur(a.secs)) on “\(a.label.prefix(60))” today. What was it? I'll remember for next time."
+                : "✨ Something new: \(Story.dur(a.secs)) on “\(a.label.prefix(60))” today. I put it under \(names[a.kind] ?? a.kind) — right?"
+            return MitthuNote(id: "question", label: unsure ? "ONE CLICK" : "SOMETHING NEW", text: text, effect: "quest", urgent: true, question: "tag:" + a.label)
+        }
+        return nil
+    }
+
+    /// Your answer: today's time on it re-tagged, and a rule so it's known next time.
+    func tagAnswer(_ label: String, _ choice: String) -> String {
+        guard let store = store, choice != "other" else {
+            log("answer", title: "Left as it is: \(label.prefix(60))", said: "Leave it")
+            return "Okay — leaving it as it is."
+        }
+        let category = choice == "study" ? "Study" : choice == "work" ? "Work" : "Entertainment"
+        let now = Date()
+        let evs = Story.events(store: store, from: Calendar.current.startOfDay(for: now).timeIntervalSince1970, to: now.timeIntervalSince1970)
+            .filter { $0.label == label }
+        for e in evs { store.categorizeSession(app: e.app, title: label, category: category, from: e.start, to: e.end) }
+        let secs = evs.reduce(0) { $0 + $1.secs }
+        log("answer", title: "Tagged “\(label.prefix(50))” as \(category)", said: category, decision: ["secs": Int(secs), "apps": Array(Set(evs.map { $0.app }))])
+        return "Got it — \(Story.dur(secs)) of “\(label.prefix(40))” is \(category.lowercased()) now, and next time too."
+    }
+
+    // MARK: Weekly and monthly recaps
+
+    /// Sunday from 6 PM (or Monday morning, if missed): the week. The last day
+    /// of the month from 6 PM (or the 1st–2nd): the month.
+    func recapDue(now: Date = Date()) -> (kind: String, date: String)? {
+        lock.lock(); defer { lock.unlock() }
+        guard settings.visible, settings.recaps, blocked(now: now) == nil else { return nil }
+        let cal = Calendar.current
+        let hour = cal.component(.hour, from: now), wd = cal.component(.weekday, from: now)   // 1 = Sunday
+        var want: (String, Date)? = nil
+        let dom = cal.component(.day, from: now)
+        let lastDay = cal.range(of: .day, in: .month, for: now)?.count ?? 30
+        if dom == lastDay && hour >= 18 { want = ("month", now) }
+        else if dom <= 2 && hour >= 9 { want = ("month", cal.date(byAdding: .day, value: -dom, to: now)!) }
+        if want == nil {
+            if wd == 1 && hour >= 18 { want = ("week", now) }
+            else if wd == 2 && hour >= 9 && hour < 13 { want = ("week", cal.date(byAdding: .day, value: -1, to: now)!) }
+        }
+        guard let (kind, d) = want else { return nil }
+        let key = "recap:\(kind):\(kind == "month" ? String(Story.isoDay(d).prefix(7)) : Story.isoDay(d))"
+        let weekKey = kind == "week" ? "recap:week:\(Story.isoDay(cal.date(byAdding: .day, value: wd == 2 ? 0 : 0, to: d)!))" : key
+        guard state.asked[key] == nil, state.asked[weekKey] == nil else { return nil }
+        // A week asked on Sunday mustn't be asked again on Monday morning.
+        let sunday = Story.isoDay(wd == 2 ? cal.date(byAdding: .day, value: -1, to: now)! : now)
+        if kind == "week" && state.asked["recap:week:\(sunday)"] != nil { return nil }
+        state.asked[kind == "week" ? "recap:week:\(sunday)" : key] = now.timeIntervalSince1970
+        persist()
+        return (kind, Story.isoDay(d))
+    }
+
+    /// The recap itself: numbers MitthuAI already has, plus a line from the AI
+    /// when it's on. Blocking. Logged, and kept for Settings → Pet.
+    func recap(kind: String, date: String) -> MitthuNote? {
+        guard let store = store else { return nil }
+        let p = Story.period(store: store, date: date, kind: kind)
+        let start = p["start"] as? String ?? date, end = p["end"] as? String ?? date
+        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"
+        guard let a = f.date(from: start), let b0 = f.date(from: end) else { return nil }
+        let from = a.timeIntervalSince1970, to = b0.addingTimeInterval(86400).timeIntervalSince1970
+        let len = to - from
+        // Time on what matters, this period and the one before.
+        let kinds = focusKinds
+        func progress(_ p: [String: Any]) -> Double {
+            (p["kinds"] as? [[String: Any]] ?? []).filter { kinds.contains($0["id"] as? String ?? "") }.reduce(0) { $0 + ($1["secs"] as? Double ?? 0) }
+        }
+        let now = progress(p)
+        let prevDate = Story.isoDay(a.addingTimeInterval(-86400))
+        let before = progress(Story.period(store: store, date: prevDate, kind: kind))
+        let delta = before > 60 ? Int(((now - before) / before * 100).rounded()) : nil
+        let done = store.db.query("SELECT COUNT(*) AS n FROM facts WHERE status = 'done' AND done_ts BETWEEN ? AND ? AND kind IN ('deadline','bill','task','meeting')", [from, to]).first?.int("n") ?? 0
+        let rewatched = store.db.query("SELECT COUNT(*) AS n FROM reminders WHERE status = 'done' AND interval_idx >= 0 AND done_ts BETWEEN ? AND ?", [from, to]).first?.int("n") ?? 0
+        let missed = store.db.query("SELECT COUNT(*) AS n FROM reminders r JOIN facts f ON f.id = r.fact_id WHERE r.status = 'fired' AND r.interval_idx >= 0 AND f.status = 'open' AND r.fire_ts BETWEEN ? AND ?", [from, to]).first?.int("n") ?? 0
+        let facts = (p["facts"] as? [[String: Any]] ?? []).filter { ($0["icon"] as? String) != "💬" }.compactMap { $0["text"] as? String }
+        let title = p["title"] as? String ?? (kind == "week" ? "This week" : "This month")
+        var parts = ["\(Story.dur(now)) of \(goal)" + (delta.map { " (\($0 >= 0 ? "+" : "")\($0)% vs the \(kind) before)" } ?? "")]
+        if done > 0 { parts.append("\(done) deadline\(done == 1 ? "" : "s") done") }
+        if rewatched > 0 { parts.append("\(rewatched) rewatch\(rewatched == 1 ? "" : "es") done") }
+        var text = "🏆 \(title): " + parts.joined(separator: " · ") + "."
+        if let best = facts.first { text += " " + best + "." }
+        var reply: ModelReply? = nil
+        if settings.smart && usesAI(settings.smartProvider) {
+            let digest = ["\(title) (\(start) to \(end)). The user is \(whoFor).",
+                          "Time on what matters (\(goal)): \(Story.dur(now)); the \(kind) before: \(Story.dur(before)).",
+                          "Deadlines done: \(done). Rewatches done: \(rewatched); missed: \(missed).",
+                          "Active days: \(p["active_days"] as? Int ?? 0).",
+                          "What stood out: " + facts.prefix(6).joined(separator: "; "),
+                          "Top things: " + (p["top"] as? [[String: Any]] ?? []).filter { ($0["kind"] as? String) != "chat" }.prefix(8)
+                            .map { "\(($0["label"] as? String ?? "").prefix(50)) (\($0["kind"] as? String ?? ""), \(Story.dur($0["secs"] as? Double ?? 0)))" }.joined(separator: "; ")
+                         ].joined(separator: "\n")
+            let system = """
+                You are \(settings.petName), a parrot on the user's Mac desktop. Write their \(kind == "week" ? "weekly" : "monthly") recap: what they achieved, honestly and warmly. \
+                Reply with JSON only: {"achieved": "max 25 words, the real wins with numbers", "next": "max 18 words, one thing to do next \(kind)"}. Never invent numbers.
+                \(aboutForAI)
+                """
+            reply = askModel(system: system, user: digest, maxTokens: 300)
+            if let r = reply?.answer, let ach = r["achieved"] as? String, !ach.isEmpty {
+                text = "🏆 \(title): \(ach)" + ((r["next"] as? String).map { " Next: \($0)" } ?? "")
+            }
+            log("recap", title: "\(kind == "week" ? "Weekly" : "Monthly") recap — \(title)", said: text, provider: reply?.provider ?? "",
+                input: digest, output: reply?.raw ?? "", decision: reply?.answer, error: reply?.error, ms: reply?.ms ?? 0)
+        } else {
+            log("recap", title: "\(kind == "week" ? "Weekly" : "Monthly") recap — \(title)", said: text)
+        }
+        lock.lock()
+        state.recap = ["kind": kind, "title": title, "text": text, "at": String(Int(Date().timeIntervalSince1970))]
+        state.last = Date().timeIntervalSince1970; state.count += 1
+        lock.unlock(); persist()
+        _ = len
+        return MitthuNote(id: "recap", label: kind == "week" ? "YOUR WEEK" : "YOUR MONTH", text: String(text.prefix(300)), effect: "quest")
+    }
+
+    var lastRecap: [String: String] { state.recap }
+
+    /// Mitthu's steps for the History tab: questions, answers, plans, recaps, finds.
+    func historySteps(from: Double, to: Double) -> [[String: Any]] {
+        store?.db.query("""
+            SELECT l.ts, l.kind, l.title, l.said, l.fact_id, f.title AS item, f.url AS url, f.source AS source
+            FROM mitthu_log l LEFT JOIN facts f ON f.id = l.fact_id
+            WHERE l.ts BETWEEN ? AND ? AND (l.kind IN ('question','answer','choice','plan','recap','held','ask')
+                  OR (l.kind = 'scan' AND l.said != '') OR (l.kind IN ('smart','review') AND l.said != ''))
+            ORDER BY l.ts
+            """, [from, to]) ?? []
+    }
+
+    // MARK: Insights (Settings → ✨ Insights)
+
+    /// Everything the AI worked out over the last N days, from the log:
+    /// daily lines, what mattered, deadlines behind, finds, held-back
+    /// reminders, recaps. Newest first.
+    func insights(days: Int) -> [[String: Any]] {
+        guard let store = store else { return [] }
+        let from = Date().timeIntervalSince1970 - Double(max(1, min(365, days))) * 86400
+        var out: [[String: Any]] = []
+        var lastInsight = ""
+        func fact(_ id: Int64) -> [String: Any]? {
+            guard let f = store.db.query("SELECT id, title, url, status, due_ts FROM facts WHERE id = ?", [id]).first else { return nil }
+            return ["id": id, "title": ReminderScheduler.chatListClean(f.str("title")), "status": f.str("status"), "due": f.double("due_ts"),
+                    "url": ReminderScheduler.bestLink(f.str("url"), title: f.str("title"), store: store)]
+        }
+        let rows = store.db.query("""
+            SELECT ts, kind, title, said, decision, fact_id FROM mitthu_log
+            WHERE ts > ? AND kind IN ('smart','recap','scan','held','review') ORDER BY ts DESC LIMIT 600
+            """, [from])
+        for r in rows {
+            let ts = r.double("ts"), kind = r.str("kind")
+            let dec = AIStory.parse(r.str("decision")) ?? [:]
+            switch kind {
+            case "smart":
+                let area = dec["priority"] as? String ?? "both"
+                if let ins = (dec["insight"] as? String)?.trimmingCharacters(in: .whitespaces), !ins.isEmpty, ins != lastInsight {
+                    lastInsight = ins
+                    out.append(["ts": ts, "type": "insight", "area": area, "text": ins, "why": dec["why"] as? String ?? ""])
+                }
+                let ids = MitthuBrain.ids(dec["important"])
+                let items = ids.compactMap(fact)
+                if !items.isEmpty { out.append(["ts": ts, "type": "important", "area": "deadlines", "items": items]) }
+                for t in dec["tracks"] as? [[String: Any]] ?? [] {
+                    let st = t["status"] as? String ?? ""
+                    guard st == "behind" || st == "at risk",
+                          let id = MitthuBrain.ids([t["id"] as Any]).first, let f = fact(id) else { continue }
+                    out.append(["ts": ts, "type": "track", "area": "deadlines", "status": st, "text": t["note"] as? String ?? "", "items": [f]])
+                }
+                if !r.str("said").isEmpty { out.append(["ts": ts, "type": "said", "area": area, "text": r.str("said")]) }
+            case "recap":
+                out.append(["ts": ts, "type": "recap", "area": "recaps", "title": r.str("title"), "text": r.str("said")])
+            case "scan":
+                let added = dec["added"] as? [String] ?? []
+                guard !added.isEmpty else { continue }
+                out.append(["ts": ts, "type": "found", "area": "deadlines", "list": added,
+                            "items": [Int64(r.int("fact_id"))].filter { $0 > 0 }.compactMap(fact)])
+            case "held":
+                out.append(["ts": ts, "type": "held", "area": "deadlines", "text": r.str("title"),
+                            "why": dec["why"] as? String ?? "", "items": [Int64(r.int("fact_id"))].filter { $0 > 0 }.compactMap(fact)])
+            case "review":
+                guard (dec["verdict"] as? String) == "important" else { continue }
+                out.append(["ts": ts, "type": "important", "area": "deadlines", "text": r.str("said"), "why": dec["why"] as? String ?? "",
+                            "items": [Int64(r.int("fact_id"))].filter { $0 > 0 }.compactMap(fact)])
+            default: break
+            }
+        }
+        return out
+    }
+
+    /// A title as read: list noise and Markdown marks (**bold**, `code`) off.
+    static func plain(_ t: String) -> String {
+        ReminderScheduler.chatListClean(t).replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "__", with: "")
+            .replacingOccurrences(of: "`", with: "").replacingOccurrences(of: "↗", with: "").trimmingCharacters(in: .whitespaces)
+    }
+
+    /// Brain ids from a model's JSON: numbers, or numbers as text ("1116").
+    static func ids(_ any: Any?) -> [Int64] {
+        (any as? [Any] ?? []).compactMap { v in
+            if let i = v as? Int { return Int64(i) }
+            if let d = v as? Double { return Int64(d) }
+            if let t = v as? String { return Int64(t.trimmingCharacters(in: CharacterSet(charactersIn: " []#"))) }
+            return nil
+        }
+    }
+
+    // MARK: Ask Mitthu (double-click the pet)
+
+    /// Ready-made questions for the ask panel: one click, no typing.
+    var askSuggestions: [String] {
+        let p = priority
+        return ["What should I do next?", "Am I on track for my deadlines?",
+                p == "work" ? "What did I work on this week?" : "What did I study this week?",
+                "What's coming up this month?", "Where did my time go today?"]
+    }
+
+    /// Your question plus what MitthuAI knows (today, this week, deadlines for
+    /// the next 30 days, your notes) to the model; the answer comes back with
+    /// the Brain items it used, each with its link. Blocking. Logged.
+    func askAnything(_ question: String) -> (answer: String, items: [(id: Int64, title: String, url: String)], error: String?) {
+        let q = String(question.trimmingCharacters(in: .whitespacesAndNewlines).prefix(400))
+        guard !q.isEmpty, let store = store else { return ("", [], nil) }
+        let now = Date()
+        let s = snapshot(now: now)
+        var data = digest(s, now: now)
+        let ts = now.timeIntervalSince1970
+        let later = store.db.query("""
+            SELECT id, kind, title, due_ts, source FROM facts
+            WHERE status = 'open' AND kind IN ('deadline','bill','meeting','task','exam') AND due_ts > ? AND due_ts <= ?
+            ORDER BY due_ts LIMIT 15
+            """, [ts + 7 * 86400, ts + 30 * 86400])
+        if !later.isEmpty {
+            data += "\nAlso in Brain, due in 8–30 days (id · what · due · seen in):\n" + later.map {
+                "- [\($0.int("id"))] \(shortTitle(Int64($0.int("id")), $0.str("title")).prefix(90)) · \(MitthuBrain.when($0.double("due_ts"))) · \(ReminderScheduler.splitSource($0.str("source")).app)"
+            }.joined(separator: "\n")
+        }
+        let week = Story.period(store: store, date: Story.isoToday(), kind: "week")
+        let kinds = (week["kinds"] as? [[String: Any]] ?? []).filter { ($0["secs"] as? Double ?? 0) >= 300 }
+            .map { "\($0["label"] as? String ?? "") \(Story.dur($0["secs"] as? Double ?? 0))" }.joined(separator: ", ")
+        if !kinds.isEmpty { data += "\nThis week so far: \(kinds)." }
+        let notes = memoryRows().prefix(8).compactMap { r -> String? in
+            let a = r["answer"] as? String ?? ""; return a.isEmpty ? nil : String(a.prefix(120))
+        }
+        if !notes.isEmpty { data += "\nWhat they told you: " + notes.joined(separator: "; ") }
+        let system = """
+            You are \(settings.petName), a friendly parrot on the user's Mac desktop; \(callThem). \
+            They double-clicked you and asked a question. Answer it from their data below: specific, with real names, days and numbers from it, \
+            never invented. If the data doesn't say, tell them so plainly. Plain words, max 90 words, at most one emoji. \
+            Reply with JSON only: {"answer": "your answer", "ids": [ids of the Brain items you mention, from the [id] tags]}.
+            \(aboutForAI)
+            """
+        let user = "Their data:\n\(data)\n\nTheir question: \(q)"
+        let r = askModel(system: system, user: user, maxTokens: 700)
+        let answer = (r.answer?["answer"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let ids = MitthuBrain.ids(r.answer?["ids"])
+        let items: [(id: Int64, title: String, url: String)] = ids.prefix(4).compactMap { id in
+            guard let f = store.db.query("SELECT title, url FROM facts WHERE id = ?", [id]).first else { return nil }
+            return (id, shortTitle(id, f.str("title")), ReminderScheduler.bestLink(f.str("url"), title: f.str("title"), store: store))
+        }
+        log("ask", title: "You asked: \(q.prefix(80))", said: answer, provider: r.provider, input: user, output: r.raw,
+            decision: r.answer, error: answer.isEmpty ? (r.error ?? "No answer") : nil, ms: r.ms, factId: items.first?.id)
+        return (answer, items, answer.isEmpty ? (r.error ?? "The model didn't answer — try again.") : nil)
+    }
+
+    // MARK: Short titles
+
+    /// The AI's short title for a Brain item, if it has written one for this
+    /// title; else the title with list noise and Markdown taken off.
+    func shortTitle(_ id: Int64, _ title: String) -> String {
+        let plainTitle = MitthuBrain.plain(title)
+        guard let row = store?.db.query("SELECT orig, short FROM mitthu_titles WHERE fact_id = ?", [id]).first,
+              row.str("orig") == title, !row.str("short").isEmpty else { return plainTitle }
+        return row.str("short")
+    }
+
+    private static let titlesSQL = """
+        SELECT f.id, f.kind, f.title, f.detail, f.source FROM facts f LEFT JOIN mitthu_titles t ON t.fact_id = f.id
+        WHERE f.status = 'open' AND (t.fact_id IS NULL OR t.orig != f.title)
+          AND ((f.due_ts BETWEEN ? AND ?) OR (f.kind = 'watched' AND f.created_ts > ?) OR f.needs_review = 1)
+        ORDER BY f.due_ts LIMIT 25
+        """
+
+    /// Due when an item that may be shown soon has no short title yet.
+    func titlesDue(now: Date = Date()) -> Bool {
+        let ts = now.timeIntervalSince1970
+        guard settings.visible, usesAI(settings.smartProvider), ts - state.titlesAt >= 300, let store = store else { return false }
+        return !store.db.query(MitthuBrain.titlesSQL, [ts - 3 * 86400, ts + 30 * 86400, ts - 2 * 86400]).isEmpty
+    }
+
+    /// Before anything is shown: the AI rewrites each upcoming item's title as
+    /// the shortest one you'd understand at a glance. Stored, one batch.
+    @discardableResult
+    func shortenTitles() -> Int {
+        guard let store = store else { return 0 }
+        let ts = Date().timeIntervalSince1970
+        lock.lock(); state.titlesAt = ts; lock.unlock(); persist()
+        let rows = store.db.query(MitthuBrain.titlesSQL, [ts - 3 * 86400, ts + 30 * 86400, ts - 2 * 86400])
+        guard !rows.isEmpty else { return 0 }
+        let user = rows.enumerated().map { i, r -> String in
+            let src = ReminderScheduler.splitSource(r.str("source"))
+            return "[\(i + 1)] \(r.str("kind")) · title: “\(r.str("title").prefix(160))” · line: “\(r.str("detail").prefix(140))” · seen in \(src.app)\(src.place.isEmpty ? "" : ": " + src.place.prefix(50))"
+        }.joined(separator: "\n")
+        let system = """
+            Rewrite each item's title as the shortest clear title the user will understand at a glance: 2–6 words. \
+            Keep what it is and whose it is (the course, exam, organisation or project) and what to do; \
+            drop dates, times, sender names and addresses, Markdown, "Re:"/"Fwd:", ticket numbers and emojis. \
+            Examples: "**Application deadline:** 28 December 2026" seen in an ACM India mail → "ACM-ARM application"; \
+            "DROP COURSE WINDOW - Sep 2026 TERM - Deadline is Today" → "Drop course window (Sep term)". \
+            Reply with JSON only: {"titles": [{"n": item number, "title": "short title"}]}.
+            \(aboutForAI)
+            """
+        let r = askModel(system: system, user: user, maxTokens: 900)
+        var saved = 0
+        for t in r.answer?["titles"] as? [[String: Any]] ?? [] {
+            let n = MitthuBrain.ids([t["n"] as Any]).first.map { Int($0) } ?? 0
+            guard n >= 1, n <= rows.count, let short = (t["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  short.count >= 2, short.count <= 60 else { continue }
+            let row = rows[n - 1]
+            store.db.run("INSERT OR REPLACE INTO mitthu_titles (fact_id, orig, short, ts) VALUES (?,?,?,?)",
+                         [row.int("id"), row.str("title"), short, ts])
+            saved += 1
+        }
+        log("prep", title: "Shortened \(saved) of \(rows.count) titles", provider: r.provider, input: user, output: r.raw, error: r.error, ms: r.ms)
+        return saved
+    }
+
+    // MARK: Lines the AI writes ahead
+
+    /// A line the AI wrote earlier for this moment, if it's still fresh.
+    func line(_ key: String) -> String? {
+        guard settings.aiWrites, settings.smart else { return nil }
+        let t = store?.db.query("SELECT text FROM mitthu_lines WHERE key = ? AND created_ts > ?", [key, Date().timeIntervalSince1970 - 3 * 86400]).first?.str("text") ?? ""
+        return t.isEmpty ? nil : t
+    }
+
+    func preparedLines() -> [[String: Any]] {
+        store?.db.query("SELECT key, text, created_ts FROM mitthu_lines ORDER BY created_ts DESC LIMIT 60") ?? []
+    }
+
+    func prepDue(now: Date = Date()) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return settings.visible && settings.aiWrites && settings.smart && usesAI(settings.smartProvider)
+            && now.timeIntervalSince1970 - state.prepAt >= 3600
+    }
+
+    /// About once an hour: find what Mitthu may ask soon (follow-ups, missed
+    /// rewatches, videos, items it's unsure of), have the AI write each line in
+    /// one batch, and store them. When the moment comes the line is ready.
+    func prepareLines() -> Int {
+        guard let store = store else { return 0 }
+        let now = Date().timeIntervalSince1970
+        lock.lock(); state.prepAt = now; lock.unlock(); persist()
+        var items: [(key: String, facts: String)] = []
+        func have(_ k: String) -> Bool { !store.db.query("SELECT 1 FROM mitthu_lines WHERE key = ? AND created_ts > ?", [k, now - 2 * 86400]).isEmpty }
+        // Follow-ups
+        for r in store.db.query(MitthuBrain.followSQL + " AND due_ts BETWEEN ? AND ? ORDER BY due_ts LIMIT 8",
+                                [now - 3 * 86400, now + Double(settings.followUpDays + 1) * 86400]) {
+            let id = r.int("id"), due = r.double("due_ts")
+            let key = "follow:\(id):\(due < now ? "after" : "before")"
+            guard !have(key) else { continue }
+            let src = ReminderScheduler.splitSource(r.str("source"))
+            let detail = store.db.query("SELECT detail, note FROM facts WHERE id = ?", [id]).first
+            items.append((key, "Follow-up on a \(r.str("kind")) \(due < now ? "that was due" : "due") \(MitthuBrain.day(due)): “\(ReminderScheduler.chatListClean(r.str("title")).prefix(100))”. " +
+                "Seen in \(src.app)\(src.place.isEmpty ? "" : " — " + src.place.prefix(40)) on \(MitthuBrain.day(r.double("created_ts"))). " +
+                "Original line: “\((detail?.str("detail") ?? "").prefix(160))”. Ask, kindly, whether they've done it."))
+        }
+        // Missed rewatches
+        for r in store.db.query("""
+            SELECT r.id AS rid, r.interval_idx, r.fire_ts, f.title, f.source FROM reminders r JOIN facts f ON f.id = r.fact_id
+            WHERE r.interval_idx >= 0 AND r.status = 'fired' AND f.status = 'open' AND r.fire_ts BETWEEN ? AND ? LIMIT 5
+            """, [now - 7 * 86400, now - 12 * 3600]) {
+            let key = "rewatch:\(r.int("rid"))"
+            guard !have(key) else { continue }
+            items.append((key, "They missed rewatch step \(r.int("interval_idx") + 1) of 5 of a study video, due \(MitthuBrain.day(r.double("fire_ts"))): “\(r.str("title").prefix(100))”. Nudge them to rewatch it."))
+        }
+        // Videos to ask about
+        for r in store.db.query("""
+            SELECT id, title, source, watch_secs FROM facts WHERE kind = 'watched' AND status = 'open' AND created_ts > ? AND watch_secs >= 240 LIMIT 5
+            """, [now - 18 * 3600]) {
+            let key = "video:\(r.int("id"))"
+            guard !have(key), state.asked[key] == nil else { continue }
+            items.append((key, "They watched “\(r.str("title").prefix(100))” for \(Story.dur(r.double("watch_secs"))) today. Ask whether it was study, work or just for fun (buttons follow)."))
+        }
+        // Items it's unsure of
+        for r in store.db.query("""
+            SELECT id, title, due_ts, source FROM facts WHERE needs_review = 1 AND status = 'open' AND created_ts > ? LIMIT 5
+            """, [now - 4 * 86400]) {
+            let key = "confirm:\(r.int("id"))"
+            guard !have(key) else { continue }
+            let src = ReminderScheduler.splitSource(r.str("source"))
+            items.append((key, "Unsure about an item found in \(src.app): “\(r.str("title").prefix(100))”, read as due \(r.double("due_ts") > 0 ? MitthuBrain.day(r.double("due_ts")) : "no date"). Ask if the date is right and if it's theirs."))
+        }
+        guard !items.isEmpty else { return 0 }
+        let system = """
+            You are \(settings.petName), a small parrot on the user's Mac desktop. The user is \(whoFor); \(callThem). \
+            Write one line for each item below — what you'll say when its moment comes. Each line must make the user read it and know at once what it's about: \
+            name the thing, where it came from, and the day; then the question. Warm, simple, max 30 words, at most one emoji. \
+            Don't state hours or minutes left (that changes); say the day. Buttons follow, so don't list options. \
+            Reply with JSON only: {"lines": [{"n": the item's number, "text": "the line"}]} — one per item, using the numbers given.
+            \(aboutForAI)
+            """
+        let user = items.enumerated().map { "[\($0.offset + 1)] \($0.element.facts)" }.joined(separator: "\n")
+        let r = askModel(system: system, user: user, maxTokens: 900)
+        var saved = 0
+        for l in (r.answer?["lines"] as? [[String: Any]] ?? []) {
+            let n = (l["n"] as? Int) ?? Int(l["n"] as? Double ?? 0)
+            guard n >= 1 && n <= items.count,
+                  let t = (l["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), t.count >= 10 else { continue }
+            let k = items[n - 1].key
+            store.db.run("INSERT OR REPLACE INTO mitthu_lines (key, text, created_ts, facts) VALUES (?,?,?,?)",
+                         [k, String(t.prefix(260)), now, items.first { $0.key == k }?.facts ?? ""])
+            saved += 1
+        }
+        log("prep", title: "Wrote \(saved) of \(items.count) lines ahead", provider: r.provider, input: user, output: r.raw,
+            decision: ["keys": items.map { $0.key }], error: r.error, ms: r.ms)
+        return saved
+    }
+
     // MARK: Asking when unsure
 
     /// A Brain item found on screen that Mitthu isn't sure of — a date that
@@ -1264,8 +1787,8 @@ final class MitthuBrain {
             state.asked[key] = ts
             let src = ReminderScheduler.splitSource(r.str("source"))
             let due = r.double("due_ts")
-            let title = ReminderScheduler.chatListClean(r.str("title"))
-            let text = state.unsure[String(id)].flatMap { $0.isEmpty ? nil : $0 }
+            let title = shortTitle(id, r.str("title"))
+            let text = line("confirm:\(id)") ?? state.unsure[String(id)].flatMap { $0.isEmpty ? nil : $0 }
                 ?? "I saw “\(title.prefix(70))” in \(src.app)\(due > 0 ? " — due \(MitthuBrain.when(due))" : ""). Is that right, and is it yours?"
             return MitthuNote(id: "question", label: "QUICK CHECK", text: text, effect: "quest", factId: id,
                               url: r.str("url").isEmpty ? nil : r.str("url"), app: src.app, urgent: true, question: key)
@@ -1347,7 +1870,9 @@ final class MitthuBrain {
     /// "Later": ask again in about three hours. "Don't ask": switch it off.
     func later(_ qid: String) {
         lock.lock()
+        if qid == "name" { state.asked["name"] = Date().timeIntervalSince1970 }
         if qid.hasPrefix("video:") { state.asked.removeValue(forKey: qid) }
+        else if qid.hasPrefix("tag:") { state.asked = state.asked.filter { !$0.key.hasSuffix(":" + qid.dropFirst(4)) || !$0.key.hasPrefix("tag:") } }
         else if qid.hasPrefix("confirm:") { state.asked[qid] = Date().timeIntervalSince1970 - 30 * 86400 + 3 * 3600 }
         else if qid.hasPrefix("follow:") { state.asked[qid] = Date().timeIntervalSince1970 - 20 * 3600 + 3 * 3600 }
         else if qid.hasPrefix("rewatch:") { state.asked[qid] = Date().timeIntervalSince1970 - 3 * 86400 + 3 * 3600 }
@@ -1357,6 +1882,7 @@ final class MitthuBrain {
         lock.unlock(); persist()
     }
     func stopAsking(_ qid: String) {
+        if qid == "name" { lock.lock(); state.asked["name"] = Date().timeIntervalSince1970 + 3650 * 86400; lock.unlock(); persist(); return }
         var s = settings
         if let i = s.questions.firstIndex(where: { $0.id == qid }) { s.questions[i].enabled = false }
         save(s)
@@ -1372,6 +1898,7 @@ final class MitthuBrain {
         "title": "short, e.g. Physics exam", "due": "YYYY-MM-DDTHH:MM or null", "start": "YYYY-MM-DDTHH:MM or null", "end": "YYYY-MM-DDTHH:MM or null"}]}. \
         Rules: exams, deadlines, bills, meetings and dated tasks need "due" (no time given → 09:00). study_plan and work_plan are times they intend to study or work today or later: they need start and end (no end given → 2 hours after start). \
         A task with no date has due null. Anything else worth remembering is a note. Resolve words like tomorrow or Friday from now. Never invent a date they didn't give. If they say no or nothing, items is [].
+        \(aboutForAI)
         """
     }
 
@@ -1463,6 +1990,7 @@ final class MitthuBrain {
     func answer(questionId: String, text raw: String) -> String {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return "" }
+        if questionId == "name" { return setName(text) }
         if questionId.hasPrefix("confirm:"), let id = Int64(questionId.dropFirst(8)) { return correct(id, text) }
         if questionId.hasPrefix("follow:"), let id = Int64(questionId.dropFirst(7)) { return followReply(id, text) }
         let qText = settings.questions.first { $0.id == questionId }?.text ?? "Anything you want me to take care of?"
@@ -1484,7 +2012,7 @@ final class MitthuBrain {
         if r?.answer == nil { items = fallbackItems(questionId, text) }
         let saved = saveItems(items, question: qText, answer: text)
         if reply.isEmpty || saved.isEmpty {
-            reply = saved.isEmpty ? "Noted, \(settings.name) — I'll remember that." : "Got it — saved " + saved.joined(separator: ", ") + "."
+            reply = saved.isEmpty ? "Noted, {name} — I'll remember that." : "Got it — saved " + saved.joined(separator: ", ") + "."
         }
         log("answer", title: qText, said: reply, provider: r?.provider ?? "", input: r == nil ? text : prompt,
             output: r?.raw ?? "", decision: ["items": items, "saved": saved], error: r?.error, ms: r?.ms ?? 0)
@@ -1513,7 +2041,18 @@ final class MitthuBrain {
         Skip example and demo text on product, marketing or landing pages (a product showing a sample inbox or a sample day is not the user's day). \
         Keep only things addressed to this user: their mail, their course, exam, college or job portals, their bills and bookings. When unsure whether it's theirs, skip it — or set sure false if it looks important. \
         Reply with JSON only: {"items": [{"n": line number, "title": "short — what to do", "kind": "deadline|bill|meeting|task", "due": "YYYY-MM-DDTHH:MM", "why": "a few words", "sure": true or false, "ask": "if not sure — one short question for the user, e.g. whether it's theirs or which date"}]}. No time given → 09:00. Empty list if nothing qualifies.
+        \(aboutForAI)
         """
+    }
+
+    /// Product and landing pages show sample inboxes and sample days — not
+    /// the user's. Their addresses give them away: marketing tags, /product…
+    static func isMarketingPage(_ url: String) -> Bool {
+        let u = url.lowercased()
+        guard !u.isEmpty, let c = URLComponents(string: u) else { return false }
+        if (c.queryItems ?? []).contains(where: { $0.name.hasPrefix("utm_") }) { return true }
+        let path = c.path
+        return ["/product", "/products", "/pricing", "/features", "/solutions", "/customers", "/landing", "/download"].contains { path.hasPrefix($0) }
     }
 
     func scanDue(now: Date = Date()) -> Bool {
@@ -1544,6 +2083,7 @@ final class MitthuBrain {
         outer: for r in rows {
             let app = r.str("app"), title = r.str("title"), url = r.str("url")
             if Extractors.deadlineSourceBlocked(app: app, title: title, url: url.isEmpty ? nil : url) != nil { continue }
+            if MitthuBrain.isMarketingPage(url) { continue }
             let lines = r.str("text").components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
             for (i, l) in lines.enumerated() where l.count >= 12 && l.count <= 300 {
                 guard !seen.contains(l), !known.contains(l) else { continue }
@@ -1623,6 +2163,7 @@ final class MitthuBrain {
         Reply with JSON only: {"verdict": "important|normal|noise", "say": "max 25 words, warm and direct, uses their name, what to do next; empty if noise", \
         "why": "one short line: your reasoning"}. \
         important = a real exam, application, fee, assignment, bill, interview or work deliverable. Revision reminders for videos they watched are normal unless clearly off-topic. When unsure, choose normal, not noise.
+        \(aboutForAI)
         """
     }
 
@@ -1638,7 +2179,7 @@ final class MitthuBrain {
         if !due.isEmpty { out.append("Due: \(due)") }
         let s = snapshot()
         out.append("Their day so far: \(goal) \(Story.dur(s.progress)), entertainment \(Story.dur(s.fun)), on screen \(Story.dur(s.active)).")
-        out.append("Name: \(settings.name).")
+        out.append(hasName ? "Name: \(settings.name)." : "Name: not known yet — use none, never \"friend\".")
         return out.joined(separator: "\n")
     }
 

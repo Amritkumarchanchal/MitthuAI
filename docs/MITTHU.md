@@ -22,6 +22,8 @@ what the AI treats as important, and what the AI's daily line is about.
 | **Follow-ups** on deadlines | Once a day per item, from N days before (default 3) until 3 days after; at most 3 a day | Pause, active hours, you being away |
 | **Missed rewatch** | A revision step reminded a day ago and not done | Same as follow-ups |
 | **Video question** | A video watched 5+ min in the last 18 h that no rule or hand tag settled; up to 3 a day | Same as follow-ups |
+| **What was this?** | 30+ min today (adjustable) on something it's unsure of (Other), or on something **new** — not seen in the last 30 days — that no rule covers. Shares the 3-a-day budget with videos | Same as follow-ups |
+| **Weekly / monthly recap** | Sunday from 6 PM (or Monday morning), and the last day of the month from 6 PM (or the 1st–2nd) | Gap, daily limit |
 | **Quick check** | An item it isn't sure of: a date that reads two ways, or one the AI flagged | Gap, daily limit |
 | **Its own messages** (morning plan, progress cheer, fresh start, focus win, evening recap) | Each in its window, when its condition holds | Gap (30 min), daily limit (8), active hours, pause, you being away |
 
@@ -41,6 +43,10 @@ what the AI treats as important, and what the AI's daily line is about.
   *🎬 Fun* cancel them, and Fun takes it out of Brain. The answer also re-tags
   that video's time on the Story page and remembers the title.
 - **Quick check:** *See it*, *Yes, right*, *Not mine*, or a new date.
+- **What was this?** *📚 Study*, *💼 Work*, *🎬 Fun*, or *Leave it*. The
+  answer re-tags today's time on it and becomes a rule ("app + title contains
+  …"), so it's known from then on. Rules are listed, and can be removed, in the
+  Rules tab.
 - **Brain ›** on any question opens the dashboard for anything the bubble
   can't do.
 
@@ -76,6 +82,88 @@ no session saved). It needs `claude` installed and signed in once
 (`claude` → `/login` in Terminal). If the model doesn't answer, Mitthu falls
 back to its rules and nothing is lost.
 
+## Ask Mitthu (double-click)
+
+Double-click the parrot to ask anything. One-click questions sit ready (*What
+should I do next?*, *Am I on track for my deadlines?*, *What did I study this
+week?*, *What's coming up this month?*), or type your own. The question goes to
+the AI with what MitthuAI knows: today, this week, Brain deadlines for the next
+30 days and what you told Mitthu. The answer shows in the same panel, with the
+Brain items it mentions linked to their source. A single click still opens the
+day card. Each question and answer is logged and shows in History.
+
+## Short titles and your name
+
+Before items are shown, the AI rewrites each upcoming Brain item's title as the
+shortest one you'd understand at a glance, for example "**Application
+deadline:** 28 December 2026" becomes "ACM-ARM application". They're stored in
+`mitthu_titles`, written again if the original changes, and used on the card,
+in follow-ups, checks, reminders and answers. Without AI, the title is shown
+with Markdown and list noise taken off.
+
+Mitthu calls you by your name, never "friend". If no name is set, it asks once,
+*What should I call you?*. Change it any time in Settings → Pet.
+
+The click card also lists Brain items due in 8–30 days under **Coming up**. A
+click opens the source.
+
+## Recaps
+
+Time on what matters this week (or month) against the one before, deadlines
+done, rewatches done, and the best day, all from the Story page's own numbers.
+With AI on, the model writes what you achieved and one thing for next time,
+and is told never to invent numbers. *Show this week's recap* in Settings → Pet
+makes one on demand.
+
+## What the AI is told
+
+Every request carries the same three things after its own instructions. You
+can see them word for word in Settings → Pet → *What the AI is told*:
+
+1. **A glossary:** what each kind of time means (study, coding, work,
+   planning, chat, entertainment, shopping, other), what a focus block is,
+   where deadlines come from, how revision steps are spaced, and that times are
+   local.
+2. **About me**, in your own words, from Settings → Pet. For example: "Preparing
+   for GATE 2027. StudyWell is my own project (work)."
+3. **Your own tags:** the last 15 "title contains → kind" rules, so the model
+   reads your day the way you've labelled it.
+
+## Lines written ahead
+
+With **Let the AI write Mitthu's questions** on, about once an hour the model
+writes the lines Mitthu may need soon: follow-ups, missed rewatches, video
+questions, and items it's unsure of. Each names the thing, where it came from
+and the day, so you read it and know at once what it's about. They're stored
+(`mitthu_lines`, kept 4 days) and shown when the moment comes, with the live
+"time left" added. Without AI, or if nothing was written yet, the plain wording
+is used. *Lines written ahead* in Settings → Pet lists them.
+
+## Links
+
+Every reminder, follow-up and History entry links to where the item came from.
+If the saved link is MitthuAI's own dashboard, the same item seen elsewhere is
+used instead. A Gmail list view (`#inbox`) becomes a Gmail search for the item,
+so it opens that mail directly. The AI's deadline reading skips product and
+landing pages (marketing `utm_` tags, `/product`, `/pricing`…), whose sample
+inboxes aren't yours.
+
+## ✨ Insights
+
+Settings has a third pane, **✨ Insights**: everything the AI worked out,
+kept and grouped by week and day. That's each daily line (connecting the dots,
+or a suggestion for work), what mattered most and deadlines running behind
+(each linked to its source), deadlines found in what you read, reminders held
+back as noise (with *It matters*), and the weekly and monthly recaps. Filter
+by Study · Work · Deadlines · Recaps, and look back 7 days to a year. It's
+built from the log, so it keeps as long as the log does (90 days).
+
+## History
+
+Each day in the History tab ends with **🦜 Mitthu, step by step**: every
+question it asked, what you answered, plans, recaps, what it found or held
+back, and what it said. Each step links to its item.
+
 ## Where it's kept
 
 - **Settings:** the `mitthu_settings` row in MitthuAI's own database.
@@ -83,5 +171,6 @@ back to its rules and nothing is lost.
   and answer, and for AI exchanges the exact text sent and the raw reply.
 - **What you told it:** the `mitthu_memory` table (plans and notes). Exams,
   deadlines and tasks you tell it go to Brain.
+- **Lines written ahead:** `mitthu_lines`.
 
 All of it lives in `~/Library/Application Support/MitthuAI/`.

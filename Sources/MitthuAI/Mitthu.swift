@@ -81,7 +81,8 @@ private struct QuestionBubble: View {
     private var isCheck: Bool { (note.question ?? "").hasPrefix("confirm:") }
     private var isFollow: Bool { (note.question ?? "").hasPrefix("follow:") }
     private var isRewatch: Bool { (note.question ?? "").hasPrefix("rewatch:") }
-    private var isVideo: Bool { (note.question ?? "").hasPrefix("video:") }
+    private var isVideo: Bool { (note.question ?? "").hasPrefix("video:") || isTag }
+    private var isTag: Bool { (note.question ?? "").hasPrefix("tag:") }
     private var hasSource: Bool { note.url != nil || (note.app ?? "").isEmpty == false }
     private var example: String {
         if isCheck { return "or type the right date — e.g. “It's on 9 Dec at 10 am”" }
@@ -124,7 +125,7 @@ private struct QuestionBubble: View {
                                 .background(Capsule().fill(mint.opacity(0.18)))
                         }.foregroundColor(mint)
                     }
-                    Button("Later") { tap("later") }
+                    if isTag { Button("Leave it") { tap("cat:other") } } else { Button("Later") { tap("later") } }
                 } else if isFollow || isRewatch {
                     Button(action: { tap(isRewatch ? "source" : "done") }) {
                         Text(isRewatch ? "Rewatch" : "Done ✓").fixedSize().padding(.horizontal, 12).padding(.vertical, 6)
@@ -188,6 +189,7 @@ struct Glance: Equatable {
     var revise: [GlanceRow]
     var smart: String
     var important: [GlanceRow]
+    var later: [GlanceRow]     // due after this week (up to 30 days): click opens the source
     var style: String, speed: String, seconds: Int
 }
 
@@ -266,8 +268,8 @@ private struct GlanceCard: View {
         }
     }
     @ViewBuilder private func list(_ t: Double) -> some View {
-        if rows.isEmpty {
-            Label("Nothing due, nothing to revise", systemImage: "checkmark.seal.fill").foregroundColor(mint)
+        if rows.isEmpty && data.later.isEmpty {
+            Label("Nothing due in the next 30 days", systemImage: "checkmark.seal.fill").foregroundColor(mint)
                 .font(.system(size: 13, weight: .medium, design: .rounded))
         } else {
             ScrollView {
@@ -276,6 +278,7 @@ private struct GlanceCard: View {
                     if !data.plans.isEmpty { section("PLANS", data.plans, offset: data.busy ? data.due.count : 0, t) }
                     if !data.busy && !data.due.isEmpty { section("DUE · \(data.due.count)", data.due, offset: data.plans.count, t) }
                     if !data.revise.isEmpty { section("REVISE · \(data.revise.count)", data.revise, offset: data.plans.count + data.due.count, t) }
+                    if !data.later.isEmpty { section("COMING UP · click to open", data.later, offset: rows.count, t) }
                 }
             }.frame(maxHeight: height)
         }
@@ -349,12 +352,90 @@ private struct GlanceCard: View {
     }
 }
 
+// MARK: - Ask (double-click the pet)
+
+final class AskModel: ObservableObject {
+    @Published var text = ""
+    @Published var asked = ""
+    @Published var answer = ""
+    @Published var error = ""
+    @Published var busy = false
+    @Published var items: [GlanceRow] = []
+}
+
+private struct AskView: View {
+    let petName: String
+    let suggestions: [String]
+    @ObservedObject var model: AskModel
+    let ask: (String) -> Void
+    let openItem: (Int64) -> Void
+    let close: () -> Void
+    private func chip(_ q: String) -> some View {
+        Button(action: { ask(q) }) {
+            Text(q).font(.system(size: 11.5, weight: .medium, design: .rounded)).lineLimit(1).fixedSize()
+                .padding(.horizontal, 9).padding(.vertical, 5)
+                .background(Capsule().fill(mint.opacity(0.14)))
+        }.foregroundColor(mint).disabled(model.busy)
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Image(systemName: "sparkles").foregroundColor(mint)
+                Text("ASK \(petName.uppercased())").tracking(1.2)
+                Spacer()
+                Button(action: close) { Image(systemName: "xmark.circle.fill").font(.system(size: 16)) }
+                    .accessibilityLabel("Close").foregroundColor(.white.opacity(0.7))
+            }.font(.system(size: 11, weight: .bold, design: .monospaced)).foregroundColor(mint)
+            if !model.asked.isEmpty {
+                Text("“\(model.asked)”").font(.system(size: 12, weight: .semibold, design: .rounded))
+                    .foregroundColor(.white.opacity(0.7)).fixedSize(horizontal: false, vertical: true)
+            }
+            if model.busy {
+                HStack(spacing: 8) { ProgressView().scaleEffect(0.6).frame(width: 16, height: 16); Text("Thinking with your data…") }
+                    .font(.system(size: 13, design: .rounded)).foregroundColor(.white.opacity(0.85))
+            } else if !model.answer.isEmpty {
+                ScrollView {
+                    Text(model.answer).font(.system(size: 13.5, weight: .medium, design: .rounded))
+                        .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+                        .textSelection(.enabled)
+                }.frame(maxHeight: 190)
+                ForEach(model.items.indices, id: \.self) { i in
+                    let it = model.items[i]
+                    Button(action: { if let id = it.factId { openItem(id) } }) {
+                        HStack(spacing: 6) { Text("↗︎"); Text(it.title).lineLimit(1); Spacer(); Text(it.tag).foregroundColor(mint) }
+                    }.font(.system(size: 12, weight: .medium, design: .rounded)).foregroundColor(.white.opacity(0.9))
+                }
+            } else if !model.error.isEmpty {
+                Text(model.error).font(.system(size: 12.5, design: .rounded)).foregroundColor(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 5) { ForEach(suggestions.prefix(2), id: \.self) { chip($0) } }
+                HStack(spacing: 5) { ForEach(suggestions.dropFirst(2).prefix(2), id: \.self) { chip($0) } }
+            }
+            HStack(spacing: 6) {
+                TextField("Or ask anything…", text: $model.text, onCommit: { ask(model.text) })
+                    .textFieldStyle(.plain).font(.system(size: 12.5, design: .rounded))
+                    .padding(.horizontal, 9).padding(.vertical, 6)
+                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.white.opacity(0.12)))
+                Button(action: { ask(model.text) }) {
+                    Text("Ask").fixedSize().padding(.horizontal, 11).padding(.vertical, 6).background(Capsule().fill(mint.opacity(0.22)))
+                }.foregroundColor(mint).font(.system(size: 12, weight: .semibold, design: .rounded)).disabled(model.busy)
+            }
+        }.foregroundColor(.white).buttonStyle(.plain)
+            .frame(width: 300).padding(.horizontal, 20).padding(.vertical, 16)
+            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.22), lineWidth: 1).allowsHitTesting(false))
+    }
+}
+
 // MARK: - Panels
 
 private final class EmojiPet: NSTextField {
     var onClick: (() -> Void)?
+    var onDoubleClick: (() -> Void)?
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func mouseDown(with event: NSEvent) { onClick?() }
+    override func mouseDown(with event: NSEvent) { event.clickCount >= 2 ? onDoubleClick?() : onClick?() }
 }
 
 /// Liquid Glass on macOS 26, frosted glass before that, or a solid card.
@@ -460,7 +541,9 @@ final class Mitthu {
         let c = brain.settings
         guard c.visible, c.handlesReminders, !locked, animal != nil else { return false }
         var text = n.header
-        let main = n.body.components(separatedBy: "\n").first ?? ""
+        let raw = n.body.components(separatedBy: "\n").first ?? ""
+        let rawTitle = brain.store?.db.query("SELECT title FROM facts WHERE id = ?", [factId]).first?.str("title") ?? raw
+        let main = raw.isEmpty ? "" : brain.shortTitle(factId, rawTitle)
         if !main.isEmpty { text += ": “\(main.prefix(110))”" }
         if !n.subtitle.isEmpty { text += " — \(n.subtitle.prefix(70))" }
         let note = MitthuNote(id: "reminder", label: kind == "watched" ? "REVISE" : kind == "bill" ? "BILL" : "DEADLINE",
@@ -486,7 +569,7 @@ final class Mitthu {
         let c = brain.settings
         guard !c.askedPriority, c.visible, animal != nil, !locked else { return }
         say(MitthuNote(id: "ask", label: "HI, I'M \(c.petName.uppercased())",
-                       text: "What should I help you with most, \(c.name)? I'll shape my reminders around it.",
+                       text: "What should I help you with most, {name}? I'll shape my reminders around it.",
                        effect: "quest", urgent: true, choices: ["Study", "Work", "Both"]))
     }
 
@@ -505,6 +588,12 @@ final class Mitthu {
             if note == nil, let due = self.brain.smartDue() {
                 note = self.brain.runSmart(digest: due.digest, sum: due.sum, snapshot: due.snapshot).note
             }
+            // Titles first: the AI shortens what may be shown soon.
+            if self.brain.titlesDue() { self.brain.shortenTitles() }
+            // The AI writes upcoming questions ahead; they're stored and shown when due.
+            if self.brain.prepDue() { _ = self.brain.prepareLines() }
+            // Sunday evening / month end: what you achieved.
+            if note == nil, let r = self.brain.recapDue() { note = self.brain.recap(kind: r.kind, date: r.date) }
             // Reading new captured text for deadlines: Brain gets them either
             // way; Mitthu mentions it only when it's free to talk.
             if self.brain.scanDue() {
@@ -519,8 +608,10 @@ final class Mitthu {
     }
 
     /// Show a message beside the pet (queued if one is already up).
-    func say(_ note: MitthuNote) {
+    func say(_ note0: MitthuNote) {
         guard animal != nil, !locked else { return }
+        var note = note0
+        note.text = brain.named(note.text)
         if panel != nil && glance == nil && current != nil { queue.append(note); return }
         hidePanel()
         current = note
@@ -632,11 +723,13 @@ final class Mitthu {
             hidePanel()
             say(MitthuNote(id: "answer", label: brain.settings.petName.uppercased(), text: brain.moveDue(id, days: days), effect: "xp"))
         case let a where a.hasPrefix("cat:"):
-            guard let id = note.factId else { return }
+            let choice = String(a.dropFirst(4))
+            let tagLabel = qid.hasPrefix("tag:") ? String(qid.dropFirst(4)) : nil
+            guard tagLabel != nil || note.factId != nil else { return }
             hidePanel()
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                 guard let self = self else { return }
-                let reply = self.brain.videoAnswer(id, String(a.dropFirst(4)))
+                let reply = tagLabel.map { self.brain.tagAnswer($0, choice) } ?? self.brain.videoAnswer(note.factId!, choice)
                 DispatchQueue.main.async {
                     self.say(MitthuNote(id: "answer", label: self.brain.settings.petName.uppercased(), text: reply, effect: "xp"))
                 }
@@ -667,8 +760,74 @@ final class Mitthu {
 
     // MARK: Click → today
 
+    /// One click waits out the double-click time first, so a double click
+    /// opens Ask without the card flashing up.
+    private var pendingClick: DispatchWorkItem?
     fileprivate func clickPet() {
-        if glance != nil { hidePanel(); return }
+        pendingClick?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.showCard() }
+        pendingClick = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + NSEvent.doubleClickInterval, execute: work)
+    }
+
+    /// Double click: ask anything. The question and your data go to the AI;
+    /// the answer shows in the same panel.
+    private var asking: AskModel?
+    fileprivate func doubleClickPet() {
+        pendingClick?.cancel(); pendingClick = nil
+        if asking != nil { hidePanel(); return }
+        hidePanel()
+        let model = AskModel()
+        let c = brain.settings
+        let view = AskView(petName: c.petName, suggestions: brain.askSuggestions, model: model,
+                           ask: { [weak self] q in self?.runAsk(q, model) },
+                           openItem: { [weak self] id in self?.hidePanel(); self?.openSource(id) },
+                           close: { [weak self] in self?.hidePanel() })
+        let p = floatingPanel(glassPanel(view, surface: c.surface), typing: true)
+        panel = p
+        asking = model
+        alignPanel()
+        p.makeKeyAndOrderFront(nil)
+        petView?.setTalking(true)
+    }
+
+    private func runAsk(_ q: String, _ model: AskModel) {
+        let question = q.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !question.isEmpty, !model.busy else { return }
+        model.asked = question; model.text = ""; model.answer = ""; model.error = ""; model.items = []; model.busy = true
+        relayout()
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let self = self else { return }
+            let r = self.brain.askAnything(question)
+            DispatchQueue.main.async {
+                guard self.asking === model else { return }
+                model.busy = false
+                model.answer = r.answer
+                model.error = r.error ?? ""
+                let f = DateFormatter(); f.dateFormat = "d MMM"
+                model.items = r.items.map { it in
+                    let due = self.brain.store?.db.query("SELECT due_ts FROM facts WHERE id = ?", [it.id]).first?.double("due_ts") ?? 0
+                    return GlanceRow(icon: "↗︎", title: it.title, tag: due > 0 ? f.string(from: Date(timeIntervalSince1970: due)) : "", factId: it.id, opens: true)
+                }
+                self.relayout()
+            }
+        }
+    }
+
+    /// The ask panel grows with its answer; keep it sized and by the pet.
+    private func relayout() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self, let p = self.panel, let v = p.contentView else { return }
+            v.layoutSubtreeIfNeeded()
+            let size = v.fittingSize
+            if size.width > 0 && size.height > 0 { p.setContentSize(size) }
+            self.alignPanel()
+        }
+    }
+
+    private func showCard() {
+        pendingClick = nil
+        if glance != nil || asking != nil { hidePanel(); return }
         guard brain.settings.clickSummary else { return }
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let self = self else { return }
@@ -680,7 +839,9 @@ final class Mitthu {
     private func makeGlance() -> Glance {
         let s = brain.snapshot()
         let c = brain.settings
-        func short(_ t: String) -> String { t.count > 60 ? String(t.prefix(58)) + "…" : t }
+        func short(_ t0: String, _ id: Int64? = nil) -> String {
+            let t = id.map { brain.shortTitle($0, t0) } ?? MitthuBrain.plain(t0); return t.count > 60 ? String(t.prefix(58)) + "…" : t
+        }
         // Each deadline: time left, time on it today, and (with AI) on track or not.
         let due = brain.tracks(s).prefix(6).map { d -> GlanceRow in
             let icon = d.status == "on track" ? "✅" : (d.status == "behind" || d.status == "at risk") ? "⚠️"
@@ -708,6 +869,17 @@ final class Mitthu {
             return GlanceRow(icon: p.kind == "work_plan" ? "💼" : "🗓", title: short(p.title),
                              tag: p.start <= now ? "now" : t.string(from: Date(timeIntervalSince1970: p.start)).lowercased())
         }
+        // Already in Brain but past this week: shown now, not when the deadline nears.
+        let later: [GlanceRow] = (brain.store?.db.query("""
+            SELECT id, kind, title, due_ts FROM facts
+            WHERE status = 'open' AND kind IN ('deadline','bill','meeting','task') AND due_ts > ? AND due_ts <= ?
+            ORDER BY due_ts ASC LIMIT 4
+            """, [now + 7 * 86400, now + 30 * 86400]) ?? []).map { f in
+            let d = Date(timeIntervalSince1970: f.double("due_ts"))
+            let fmt = DateFormatter(); fmt.dateFormat = "d MMM"
+            return GlanceRow(icon: f.str("kind") == "bill" ? "💳" : "↗︎", title: short(f.str("title"), Int64(f.int("id"))),
+                             tag: fmt.string(from: d), factId: Int64(f.int("id")), opens: true)
+        }
         var smart = ""
         // What the AI said matters most — only items still open, each opening its source.
         let impIds = (brain.smartPick["importantIds"] ?? "").split(separator: ",").compactMap { Int64($0) }
@@ -719,14 +891,15 @@ final class Mitthu {
         return Glance(progress: Story.dur(s.progress), verb: verb, held: brain.heldToday.count, focus: s.bestFocus > 0 ? Story.dur(s.bestFocus) : "—",
                       chat: Story.dur(s.chat), done: doneToday, total: pendingToday + doneToday,
                       busy: pendingToday + brain.plansToday(Date()).filter { $0.end > Date().timeIntervalSince1970 }.count >= 3,
-                      barsTitle: b.title, bars: bars, insight: insight, insightTitle: insightTitle, plans: Array(plans), due: Array(due), revise: Array(rev), smart: smart, important: important,
+                      barsTitle: b.title, bars: bars, insight: insight, insightTitle: insightTitle, plans: Array(plans), due: Array(due), revise: Array(rev), smart: smart, important: important, later: later,
                       style: c.clickStyle, speed: c.clickSpeed, seconds: max(15, c.seconds))
     }
 
     /// Open where a Brain item was seen: its page, else the app, else Brain.
     func openSource(_ id: Int64) {
         guard let row = brain.store?.db.query("SELECT url, source FROM facts WHERE id = ?", [id]).first else { return }
-        let url = row.str("url"), app = ReminderScheduler.splitSource(row.str("source")).app
+        let url = ReminderScheduler.bestLink(row.str("url"), title: brain.store?.db.query("SELECT title FROM facts WHERE id = ?", [id]).first?.str("title") ?? "", store: brain.store)
+        let app = ReminderScheduler.splitSource(row.str("source")).app
         if !url.isEmpty, let u = URL(string: url) { NSWorkspace.shared.open(u) }
         else if !app.isEmpty, app != "Mitthu", let appURL = ReminderScheduler.applicationURL(named: app) {
             NSWorkspace.shared.openApplication(at: appURL, configuration: NSWorkspace.OpenConfiguration())
@@ -773,6 +946,7 @@ final class Mitthu {
         panel?.contentView = nil
         panel = nil
         glance = nil
+        asking = nil
         current = nil
         petView?.setTalking(false)
     }
@@ -802,12 +976,14 @@ final class Mitthu {
             pet.resident = c.motion          // walking around only when motion is on
             pet.onMove = { [weak self] in self?.alignPanel(); self?.saveOrigin() }
             pet.onClick = { [weak self] in self?.clickPet() }
+            pet.onDoubleClick = { [weak self] in self?.doubleClickPet() }
             pet.preparePet(c.pet)
             pet.dragAlways = true
             view = pet
         } else {
             let label = EmojiPet(labelWithString: c.pet)
             label.onClick = { [weak self] in self?.clickPet() }
+            label.onDoubleClick = { [weak self] in self?.doubleClickPet() }
             label.frame = rect
             label.font = .systemFont(ofSize: width * 0.68)
             label.alignment = .center

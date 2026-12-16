@@ -168,8 +168,11 @@ glass bubble beside it:
   you do this? You opened it in Gmail on 16 Dec."* **Done ✓**, **Not for me**
   (removes it), **See it**, or a new date — all clicks, no typing.
 - **One-click questions** only when it's unsure: a video (*study, work or
-  fun?* — study keeps rewatch reminders), a date that reads two ways, a missed
-  rewatch.
+  fun?* — study keeps rewatch reminders), 30+ minutes on something new or
+  uncategorised (*what was it?* — remembered as a rule), a date that reads two
+  ways, a missed rewatch.
+- **Weekly and monthly recaps** of what you achieved. Every step it takes also
+  appears in the History tab, linked to its item.
 - **With AI on** (your local model, or your Claude subscription through Claude
   Code), it decides what's worth saying, which deadlines are real, whether
   you're on track, and connects the dots across what you studied this week.

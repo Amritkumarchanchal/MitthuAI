@@ -127,7 +127,7 @@ final class ReminderScheduler: NSObject, UNUserNotificationCenterDelegate {
         }
 
         // Click target, most specific first.
-        var open = r.str("url")
+        var open = ReminderScheduler.bestLink(r.str("url"), title: r.str("title"), store: store)
         if open.isEmpty && place.hasPrefix("http") { open = place }   // a web app whose title is its address
         if open.isEmpty && kind == "watched" && detail.hasPrefix("http") { open = detail }
         if open.isEmpty, let m = meetLink { open = m.hasPrefix("http") ? m : "https://" + m }
@@ -136,6 +136,35 @@ final class ReminderScheduler: NSObject, UNUserNotificationCenterDelegate {
 
         return Nudge(header: header, subtitle: whereParts.joined(separator: " · "),
                      body: bodyLines.joined(separator: "\n"), openURL: open, openApp: openApp)
+    }
+
+    /// The most useful link for an item. MitthuAI's own dashboard is never the
+    /// source (it was read off itself once): use the same item seen elsewhere.
+    /// A Gmail list view (#inbox) only opens the inbox: search for the item
+    /// instead, which opens the mail itself.
+    static func bestLink(_ url: String, title: String, store: Store?) -> String {
+        var u = url.trimmingCharacters(in: .whitespaces)
+        let host = URL(string: u)?.host ?? ""
+        if host == "localhost" || host == "127.0.0.1" {
+            // Titles copied off the dashboard carry its "↗"; match on the start.
+            let clean = title.replacingOccurrences(of: "↗", with: "").trimmingCharacters(in: .whitespaces)
+            u = store?.db.query("""
+                SELECT url FROM facts WHERE title LIKE ? AND url != '' AND url NOT LIKE '%localhost%' AND url NOT LIKE '%127.0.0.1%'
+                ORDER BY LENGTH(title) LIMIT 1
+                """, [String(clean.prefix(45)) + "%"]).first?.str("url") ?? ""
+        }
+        if let comps = URL(string: u), comps.host == "mail.google.com" {
+            let frag = comps.fragment ?? ""
+            let lists = ["", "inbox", "starred", "important", "all", "sent", "snoozed", "category/primary", "category/updates", "category/promotions"]
+            if lists.contains(frag.lowercased()) || frag.lowercased().hasPrefix("inbox/p") {
+                let words = chatListClean(title.replacingOccurrences(of: "↗", with: "")).split(whereSeparator: { !$0.isLetter && !$0.isNumber }).prefix(7).joined(separator: " ")
+                if !words.isEmpty, let q = words.addingPercentEncoding(withAllowedCharacters: .alphanumerics) {
+                    let base = u.components(separatedBy: "#").first ?? "https://mail.google.com/mail/u/0/"
+                    u = base + "#search/" + q
+                }
+            }
+        }
+        return u
     }
 
     static func splitSource(_ source: String) -> (app: String, place: String) {
