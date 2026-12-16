@@ -63,6 +63,9 @@ final class Api {
                 "revision_days": Config.shared.revisionDays.map { $0 == $0.rounded() ? String(Int($0)) : String($0) }.joined(separator: ", "),
                 "ai_base_url": Config.shared.aiBaseURL,
                 "ai_model": Config.shared.aiModel,
+                "ai_provider": Config.shared.aiProvider,
+                "ai_claude_model": Config.shared.aiClaudeModel,
+                "ai_name": AIStory.providerName,
                 "ai_key_set": (Keychain.get("ai_api_key")?.isEmpty == false),
                 "account_paired": AccountPairing.shared.isPaired,
                 "relay_enabled": Config.shared.relayEnabled,
@@ -106,7 +109,7 @@ final class Api {
                            "paused": b.paused, "sentToday": b.sentToday,
                            "deadlines": snap.deadlines.count, "revisions": snap.revisions.count],
                 "smartPick": b.smartPick, "held": b.heldToday, "provider": b.providerName,
-                "scanProvider": b.providerName(b.settings.scanProvider), "memory": b.memoryRows(), "today": b.todayView(), "aiTold": b.aboutForAI, "lastRecap": b.lastRecap, "lines": b.preparedLines(),
+                "scanProvider": b.providerName(b.settings.scanProvider), "memory": b.memoryRows(), "today": b.todayView(), "aiTold": b.aboutForAI, "aiName": AIStory.providerName, "lastRecap": b.lastRecap, "lines": b.preparedLines(),
                 "aiReady": AIStory.isReady, "aiModel": Config.shared.aiModel,
             ]), [:])
 
@@ -450,6 +453,8 @@ final class Api {
             if timingChanged { store.rescheduleDeadlineNudges() }
             if let v = body["ai_base_url"] as? String { Config.shared.aiBaseURL = v.trimmingCharacters(in: .whitespaces) }
             if let v = body["ai_model"] as? String { Config.shared.aiModel = v.trimmingCharacters(in: .whitespaces) }
+            if let v = body["ai_provider"] as? String, ["api", "claude"].contains(v) { Config.shared.aiProvider = v }
+            if let v = body["ai_claude_model"] as? String, ["haiku", "sonnet", "opus"].contains(v) { Config.shared.aiClaudeModel = v }
             if let k = body["ai_api_key"] as? String {
                 Keychain.set("ai_api_key", k.trimmingCharacters(in: .whitespaces))
             }

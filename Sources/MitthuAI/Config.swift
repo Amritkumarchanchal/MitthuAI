@@ -32,6 +32,10 @@ final class Config {
     // AI insights on the Story page, through any OpenAI-compatible server.
     // Off by default; the key (if any) lives in the Keychain.
     var aiEnabled = false
+    // One AI for everything (Story, Mitthu, deadline reading): an
+    // OpenAI-compatible server ("api") or Claude through Claude Code ("claude").
+    var aiProvider = "api"
+    var aiClaudeModel = "haiku"
     // Deadlines & reminders — see docs/REMINDERS.md. Defaults come from what
     // was actually kept vs dismissed: mail and web pages gave the real
     // deadlines; chats (194 dismissed, 0 kept) and other apps were noise.
@@ -97,6 +101,8 @@ final class Config {
         }
         if let v = store.setting("ai_base_url"), !v.isEmpty { aiBaseURL = v }
         aiModel = store.setting("ai_model") ?? ""
+        if let v = store.setting("ai_provider"), ["api", "claude"].contains(v) { aiProvider = v }
+        if let v = store.setting("ai_claude_model"), ["haiku", "sonnet", "opus"].contains(v) { aiClaudeModel = v }
         if let raw = store.setting("video_sources"), !raw.isEmpty {
             videoSources = raw.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         }
@@ -140,6 +146,8 @@ final class Config {
         store.setSetting("revision_days", revisionDays.map { $0 == $0.rounded() ? String(Int($0)) : String($0) }.joined(separator: ", "))
         store.setSetting("ai_base_url", aiBaseURL)
         store.setSetting("ai_model", aiModel)
+        store.setSetting("ai_provider", aiProvider)
+        store.setSetting("ai_claude_model", aiClaudeModel)
     }
 
     /// "1, 3, 7, 14, 30" → [1, 3, 7, 14, 30]: positive, sorted, de-duplicated, at most 10.

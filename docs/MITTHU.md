@@ -75,12 +75,14 @@ The model also reads each reminder before Mitthu shows it. It may reword it,
 mark it important, or hold it back as noise; held-back ones stay in the Log
 with **It matters** to undo.
 
-**Which model:** *My AI insights model* is whatever is set up in Settings →
-General → AI insights (LM Studio, Ollama, or any OpenAI-compatible server).
-*Claude — my subscription* runs Claude Code headless (`claude -p`, no tools,
-no session saved). It needs `claude` installed and signed in once
-(`claude` → `/login` in Terminal). If the model doesn't answer, Mitthu falls
-back to its rules and nothing is lost.
+**Which model:** one AI for everything, set in Settings → General → AI. The
+Story page and all of Mitthu (checks, answers, titles, recaps, deadline
+reading) use it. Pick either *A model server*, meaning LM Studio, Ollama or
+any OpenAI-compatible server (local keeps everything on this Mac), or
+*Claude — my subscription*. The Claude option runs Claude Code headless
+(`claude -p`, no tools, no session saved) and needs `claude` installed and
+signed in once (`claude` → `/login` in Terminal). If the model doesn't answer,
+Mitthu falls back to its rules and nothing is lost.
 
 ## Ask Mitthu (double-click)
 

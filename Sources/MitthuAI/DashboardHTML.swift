@@ -546,16 +546,21 @@ enum DashboardHTML {
     <div class="toggle-row"><div><b>Open MitthuAI at login</b><div class="hint">macOS starts MitthuAI automatically after every login or restart, so tracking is never silently off. Appears in System Settings → General → Login Items.</div></div><input type="checkbox" id="set-login" onchange="saveSettings()"></div>
   </div>
   <div class="section">
-    <h2>AI insights (optional)</h2>
-    <p class="hint" style="margin-bottom:10px">Adds an “AI read” to the Story page through any OpenAI-compatible server — a free local one (Ollama, LM Studio) or a hosted one (OpenAI, OpenRouter, Groq). It's sent only a short summary the Story page already computed (about 400 tokens, never your screen text), only when you press the button, and each finished day, week or month is asked once and then kept.</p>
-    <div class="toggle-row"><div><b>Use AI on the Story page</b></div><input type="checkbox" id="set-ai" onchange="saveAI()"></div>
+    <h2>AI (optional) — one model for everything</h2>
+    <p class="hint" style="margin-bottom:10px">The one AI MitthuAI uses everywhere: the Story page’s AI read, and Mitthu’s checks, answers, titles, recaps and deadline reading (switch those on in 🦜 Pet). Pick a free local model (Ollama, LM Studio), a hosted OpenAI-compatible one (OpenAI, OpenRouter, Groq), or Claude through your subscription. A local model keeps everything on this Mac.</p>
+    <div class="toggle-row"><div><b>Use AI</b></div><input type="checkbox" id="set-ai" onchange="saveAI()"></div>
     <div class="ai-grid">
+      <label>AI<select id="set-ai-provider" onchange="saveAI()"><option value="api">A model server — local or hosted</option><option value="claude">Claude — my subscription (Claude Code)</option></select></label>
+      <label class="ai-claude">Claude model<select id="set-ai-claude" onchange="saveAI()"><option value="haiku">Haiku — light on usage</option><option value="sonnet">Sonnet</option><option value="opus">Opus</option></select></label>
+    </div>
+    <div class="ai-grid ai-api">
       <label>Base URL<input type="text" id="set-ai-url" placeholder="http://localhost:11434/v1"></label>
       <label>Model<input type="text" id="set-ai-model" placeholder="e.g. llama3.2, gpt-4o-mini"></label>
       <label>API key <span class="hint">(not needed for local)</span><input type="password" id="set-ai-key" placeholder="leave blank to keep the saved one" autocomplete="off"></label>
     </div>
     <div class="row" style="margin-top:10px;flex-wrap:wrap;gap:8px">
       <button class="btn" onclick="saveAI()">Save</button>
+      <span class="ai-api-btns" style="display:contents">
       <button class="btn ghost" onclick="testAI()">Test</button>
       <button class="btn ghost small" onclick="aiPreset('http://localhost:11434/v1')">Ollama</button>
       <button class="btn ghost small" onclick="aiPreset('http://localhost:1234/v1')">LM Studio</button>
@@ -563,6 +568,7 @@ enum DashboardHTML {
       <button class="btn ghost small" onclick="aiPreset('https://openrouter.ai/api/v1')">OpenRouter</button>
       <button class="btn ghost small" onclick="aiPreset('https://api.groq.com/openai/v1')">Groq</button>
       <button class="btn ghost small" onclick="clearAIKey()">Forget key</button>
+      </span>
     </div>
     <p class="hint" id="ai-status" style="margin-top:6px">&nbsp;</p>
   </div>
@@ -894,16 +900,14 @@ function ptRender() {
       ptTog('idle', 'Wait while I’m away', '') + '</details>' +
 
     '<div class="k" style="margin:16px 0 6px">Smart notifications (AI)</div>' +
-    '<p class="hint" style="margin-bottom:6px">How data goes to the AI: a short <b>summary</b> of your day (totals, plans, deadline titles — never screen text, never chat names) to the model you pick below, at most every few hours and only when something changed; and, if you allow it, the <b>new lines</b> captured since the last read that look like they carry a date — best on a local model, where nothing leaves this Mac. Every exchange, word for word, is in the Log.</p>' +
+    '<p class="hint" style="margin-bottom:6px">How data goes to the AI: a short <b>summary</b> of your day (totals, plans, deadline titles — never screen text, never chat names) to the AI set in General → AI, at most every few hours and only when something changed; and, if you allow it, the <b>new lines</b> captured since the last read that look like they carry a date — best on a local model, where nothing leaves this Mac. Every exchange, word for word, is in the Log.</p>' +
     ptTog('smart', 'Use AI', 'Decides what’s worth saying, which deadlines are real, and reads your answers.') +
-    '<div class="ai-grid">' + ptSel('smartProvider', 'Summaries & answers go to', {claude:'Claude — my subscription', ai:'My AI insights model' + (D.aiModel ? ' (' + D.aiModel + ')' : '')}) +
-      ptSel('claudeModel', 'Claude model', {haiku:'Haiku — light on usage', sonnet:'Sonnet', opus:'Opus'}) +
-      ptSel('smartEvery', 'Check at most every', {30:'30 min',60:'1 hour',120:'2 hours',180:'3 hours',240:'4 hours',360:'6 hours'}) + '</div>' +
+    '<p class="hint" style="margin:4px 0 8px">Uses the AI from <a href="#" onclick="setPane(\'general\');return false">General → AI</a>: <b>' + mtEsc(D.aiName || 'not set') + '</b>' + (D.aiReady ? ' ✓' : ' — not set up yet') + '. Change it there; everything uses the same one.</p>' +
+    '<div class="ai-grid">' + ptSel('smartEvery', 'Check at most every', {30:'30 min',60:'1 hour',120:'2 hours',180:'3 hours',240:'4 hours',360:'6 hours'}) + '</div>' +
     ptTog('smartReminders', 'Read each reminder first', 'It rewords it, marks the important ones, and says why.') +
     ptTog('smartSkipNoise', 'Hold back reminders it calls noise', 'They stay in the Log with “It matters” to undo.') +
     ptTog('scanText', 'Find deadlines in what I read', 'Every so often, only the lines captured since the last read, only from the places switched on in Deadlines & reminders, only lines with a date or deadline word (40 at most). What it finds goes to Brain like any other deadline.') +
-    '<div class="ai-grid">' + ptSel('scanProvider', 'Screen text goes to', {ai:'My AI insights model — local stays on this Mac (recommended)', claude:'Claude — leaves this Mac'}) +
-      ptSel('scanEvery', 'Read every', {30:'30 min',60:'1 hour',120:'2 hours',240:'4 hours'}) + '</div>' +
+    '<div class="ai-grid">' + ptSel('scanEvery', 'Read every', {30:'30 min',60:'1 hour',120:'2 hours',240:'4 hours'}) + '</div>' +
     ptTog('aiWrites', 'Let the AI write ' + name + '’s questions', 'About once an hour it writes the follow-ups, rewatch nudges, video questions and checks that may come up — clear enough that you read them and know at once what they’re about — and stores them. When the moment comes, the line is ready. Without AI, the plain wording is used.') +
     '<details class="rm-how"><summary>Lines written ahead (' + (D.lines || []).length + ')</summary>' +
       ((D.lines || []).map(l => '<div class="pt-mem"><div><span class="hint">' + mtEsc(l.key) + ' · ' + ptWhen(l.created_ts) + '</span><br>' + mtEsc(l.text) + '</div></div>').join('') || '<p class="hint">None yet.</p>') +
@@ -912,7 +916,6 @@ function ptRender() {
     '<textarea data-k="aiContext" rows="3" maxlength="800" placeholder="e.g. Preparing for GATE 2027. IITM BS student. StudyWell and MitthuAI are my own coding projects (work). Data Science videos are study.">' + mtEsc(d.aiContext) + '</textarea>' +
     '<p class="hint">Every AI request gets this, plus a fixed glossary of what MitthuAI’s numbers mean, plus your own tags. Kept on this Mac; edit anytime.</p>' +
     '<details class="rm-how"><summary>What the AI is told, word for word</summary><pre class="pt-pre">' + mtEsc(D.aiTold || '') + '</pre></details>' +
-    '<p class="hint" id="pt-claude" style="margin:6px 0">Checking Claude Code…</p>' +
     (pick.at ? '<p class="hint">Last check: ' + (pick.say ? '“' + mtEsc(pick.say) + '”' : 'nothing worth saying') + (pick.why ? ' — ' + mtEsc(pick.why) : '') + '</p>' : '') +
     '<div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn ghost small" data-do="smart">Ask now</button><button class="btn ghost small" data-do="scan">Read new text now</button><span class="hint" id="pt-smart-out"></span></div>' +
 
@@ -920,7 +923,6 @@ function ptRender() {
     '<p class="hint" id="pt-status" style="margin-top:8px">&nbsp;</p>';
   document.getElementById('pt-logbox').addEventListener('toggle', e => { if (e.target.open) ptLoadLog(); });
   ptSync();
-  ptClaude();
 }
 function ptToday(t, name) {
   if (!t) return '';
@@ -941,23 +943,12 @@ function ptSync() {
   const dis = (k, v) => { const el = q(k); if (el) el.disabled = v; };
   dis('tracking', !d.motion);
   dis('clickStyle', !d.clickSummary); dis('clickSpeed', !d.clickSummary || d.clickStyle !== 'terminal');
-  ['smartProvider','smartEvery','smartReminders','scanText','scanProvider','scanEvery'].forEach(k => dis(k, !d.smart));
-  dis('claudeModel', !d.smart || (d.smartProvider !== 'claude' && d.scanProvider !== 'claude'));
+  ['smartEvery','smartReminders','scanText','scanEvery'].forEach(k => dis(k, !d.smart));
   dis('smartSkipNoise', !d.smart || !d.smartReminders);
-  dis('scanProvider', !d.smart || !d.scanText); dis('scanEvery', !d.smart || !d.scanText);
+  dis('scanEvery', !d.smart || !d.scanText);
   dis('questionsPerDay', !d.askQuestions && !d.askUnsure);
   dis('askCategoryMinutes', !d.askCategory);
   dis('followUpDays', !d.followUps); dis('followUpsPerDay', !d.followUps && !d.rewatchNudges);
-}
-async function ptClaude() {
-  const box = document.getElementById('pt-claude'); if (!box) return;
-  const uses = ptDraft.smartProvider === 'claude' || (ptDraft.scanText && ptDraft.scanProvider === 'claude');
-  const ai = ptData.aiReady ? 'AI insights model: ' + mtEsc(ptData.aiModel) + ' ✓' : 'AI insights model: not set up (Settings → AI insights).';
-  if (!uses) { box.innerHTML = ai; return; }
-  try {
-    const c = await api('/api/mitthu/claude');
-    box.innerHTML = (c.loggedIn ? '✓ ' : '✗ ') + mtEsc(c.hint) + (!c.loggedIn && c.found ? ' In Terminal: <code>claude</code> → <code>/login</code>.' : '') + '<br>' + ai;
-  } catch (e) { box.textContent = 'Could not check Claude Code.'; }
 }
 function ptSave(now) {
   clearTimeout(ptTimer);
@@ -977,7 +968,6 @@ function ptChange(e) {
   if (['size','smartEvery','scanEvery','questionsPerDay','followUpDays','followUpsPerDay','askCategoryMinutes'].includes(t.dataset.k)) v = parseInt(v, 10);
   obj[t.dataset.k] = v;
   ptSync();
-  if (['smartProvider','scanProvider','scanText'].includes(t.dataset.k)) ptClaude();
   ptSave(t.type === 'checkbox' || t.tagName === 'SELECT');
 }
 document.addEventListener('change', ptChange);
@@ -2066,6 +2056,9 @@ async function loadSettings() {
   document.getElementById('set-ai').checked = !!s.ai_enabled;
   document.getElementById('set-ai-url').value = s.ai_base_url || '';
   document.getElementById('set-ai-model').value = s.ai_model || '';
+  document.getElementById('set-ai-provider').value = s.ai_provider || 'api';
+  document.getElementById('set-ai-claude').value = s.ai_claude_model || 'haiku';
+  aiShowProvider(s.ai_provider || 'api');
   document.getElementById('ai-status').textContent = (s.ai_key_set ? 'A key is saved in Keychain.' : 'No key saved.') +
     (s.ai_enabled && !s.ai_model ? ' Pick a model to finish.' : '');
   document.getElementById('set-model').checked = !!s.model_assist;
@@ -2126,11 +2119,21 @@ async function saveReminders() {
   await loadSettings();
   v('rm-status').textContent = 'Saved. Timing changes apply to open items’ upcoming reminders too.';
 }
+function aiShowProvider(p) {
+  document.querySelectorAll('.ai-api, .ai-api-btns').forEach(el => el.style.display = p === 'claude' ? 'none' : '');
+  document.querySelectorAll('.ai-claude').forEach(el => el.style.display = p === 'claude' ? '' : 'none');
+  if (p === 'claude') api('/api/mitthu/claude').then(c => {
+    document.getElementById('ai-status').innerHTML = (c.loggedIn ? '✓ ' : '✗ ') + mtEsc(c.hint) +
+      (!c.loggedIn && c.found ? ' In Terminal: <code>claude</code> → <code>/login</code>.' : '');
+  }).catch(() => {});
+}
 function aiBody() {
   const b = {
     ai_enabled: document.getElementById('set-ai').checked,
     ai_base_url: document.getElementById('set-ai-url').value.trim(),
-    ai_model: document.getElementById('set-ai-model').value.trim()
+    ai_model: document.getElementById('set-ai-model').value.trim(),
+    ai_provider: document.getElementById('set-ai-provider').value,
+    ai_claude_model: document.getElementById('set-ai-claude').value
   };
   const k = document.getElementById('set-ai-key').value.trim();
   if (k) b.ai_api_key = k;

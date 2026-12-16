@@ -861,29 +861,21 @@ final class MitthuBrain {
 
     struct ModelReply { var answer: [String: Any]?; var error: String?; var raw: String; var ms: Int; var provider: String }
 
-    var providerName: String { providerName(settings.smartProvider) }
-    func providerName(_ p: String) -> String {
-        p == "ai" ? "\(Config.shared.aiModel) · \(URL(string: Config.shared.aiBaseURL)?.host ?? "AI")"
-                  : "Claude \(settings.claudeModel) · your subscription"
-    }
+    var providerName: String { AIStory.providerName }
+    func providerName(_ p: String) -> String { AIStory.providerName }
 
     /// Ask a model (the smart-mode one unless told otherwise). Blocking — call off the main thread.
     func askModel(system: String, user: String, maxTokens: Int = 300, provider: String? = nil) -> ModelReply {
         let t0 = Date()
         var raw = ""
-        let which = provider ?? settings.smartProvider
-        let providerName = self.providerName(which)
+        // One AI for everything: whatever Settings → General → AI is set to.
+        let providerName = AIStory.providerName
         let capture: (String) -> [String: Any]? = { [weak self] text in raw = text; return self?.smartParse(text) }
-        if which == "ai" {
-            guard AIStory.isReady else {
-                return ModelReply(answer: nil, error: "Set up a model in Settings → AI insights first.", raw: "", ms: 0, provider: providerName)
-            }
-            let r = AIStory.ask(AIStory.settings(), user: user, maxTokens: maxTokens, system: system, parse: capture)
-            return ModelReply(answer: r.answer, error: r.error, raw: raw, ms: Int(Date().timeIntervalSince(t0) * 1000), provider: providerName)
+        guard AIStory.isReady else {
+            return ModelReply(answer: nil, error: "Set up AI in Settings → General → AI first.", raw: "", ms: 0, provider: providerName)
         }
-        let r = ClaudeCode.ask(system: system, prompt: user, model: settings.claudeModel, path: settings.claudePath, parse: capture)
-        return ModelReply(answer: r.answer, error: r.error, raw: raw.isEmpty ? r.raw : raw,
-                          ms: Int(Date().timeIntervalSince(t0) * 1000), provider: providerName)
+        let r = AIStory.ask(AIStory.settings(), user: user, maxTokens: maxTokens, system: system, parse: capture)
+        return ModelReply(answer: r.answer, error: r.error, raw: raw, ms: Int(Date().timeIntervalSince(t0) * 1000), provider: providerName)
     }
 
     /// One smart check, start to finish, logged. Returns what to say, if anything.
@@ -1904,7 +1896,7 @@ final class MitthuBrain {
 
     func usesAI(_ provider: String) -> Bool {
         guard settings.smart else { return false }
-        return provider == "ai" ? AIStory.isReady : ClaudeCode.find(settings.claudePath) != nil
+        return AIStory.isReady
     }
 
     static func isoTs(_ v: Any?) -> Double? {
