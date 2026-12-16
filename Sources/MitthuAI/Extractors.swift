@@ -122,12 +122,31 @@ enum Extractors {
         return true
     }
 
+    /// Chat and file-list furniture that carries a time but no task:
+    /// "…, Received, at 8:14 PM", "Received, yesterday at 11:26 PM",
+    /// a Finder row's "Today at 11:14 PM". Stripped before the line is read
+    /// for a date, so the message text is judged on its own words.
+    private static let chatStampRegex = try! NSRegularExpression(
+        pattern: #"(,\s*)?\b(received|sent|delivered|edited|seen|read)\b,?\s*((today|yesterday)\s+)?at\s+\d{1,2}:\d{2}\s*(am|pm)?|(,\s*)?\b(today|yesterday)\s+at\s+\d{1,2}:\d{2}\s*(am|pm)?\s*$|,\s*at\s+\d{1,2}:\d{2}\s*(am|pm)\s*$"#,
+        options: [.caseInsensitive])
+
+    static func stripChatStamps(_ line: String) -> String {
+        let ns = line as NSString
+        return chatStampRegex.stringByReplacingMatches(
+            in: line, options: [], range: NSRange(location: 0, length: ns.length), withTemplate: "")
+            .trimmingCharacters(in: CharacterSet(charactersIn: " ,").union(.whitespaces))
+    }
+
+    /// Apps whose screens list things with dates but never hold a task:
+    /// Finder's "Date Modified" column is every file's "Today at …".
+    static let noFactApps: Set<String> = ["finder", "app store", "system settings", "activity monitor"]
+
     static func extractFacts(from text: String, source: String, store: Store,
-                             windowTitle: String = "") {
-        var lines = text.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+                             windowTitle: String = "", url: String? = nil) {
+        var lines = text.split(separator: "\n").map { stripChatStamps($0.trimmingCharacters(in: .whitespaces)) }
         // For a mail client the window title *is* the subject — the highest
         // signal line on screen, and it used to be skipped entirely.
-        let titleLine = windowTitle.trimmingCharacters(in: .whitespaces)
+        let titleLine = stripChatStamps(windowTitle.trimmingCharacters(in: .whitespaces))
         if !titleLine.isEmpty { lines.insert(titleLine, at: 0) }
         let mail = mailContext(lines: lines, windowTitle: titleLine)
 
@@ -165,7 +184,7 @@ enum Extractors {
                     guard withinRateCap(),
                           let id = store.addFact(kind: kind, title: verdict.title, detail: line,
                                                  dueTs: verdict.ts, source: source,
-                                                 note: mail.note) else { return }
+                                                 note: mail.note, url: url) else { return }
                     store.setNeedsReview(id: id, true)
                     logDecision("kept by on-device model: \(DateParse.isoDay(Date(timeIntervalSince1970: verdict.ts))) — \(verdict.title.prefix(60))")
                 }
@@ -203,7 +222,7 @@ enum Extractors {
             // capture of the same mail never overwrites what the user typed.
             guard let id = store.addFact(kind: c.kind, title: c.title, detail: c.line,
                                          dueTs: c.resolved.ts, source: source,
-                                         note: mail.note) else { continue }
+                                         note: mail.note, url: url) else { continue }
             if c.resolved.ambiguous { store.setNeedsReview(id: id, true) }
             logDecision("date \(DateParse.isoDay(Date(timeIntervalSince1970: c.resolved.ts))) "
                         + "from \"\(c.resolved.matched)\" (\(c.reason), \(c.resolved.via)"
@@ -504,6 +523,77 @@ enum Extractors {
     /// misses "united".
     private static let studyWords = ["class", "unit", "week", "lab", "exam", "notes"]
 
+    /// Watching for fun, by its address or its title. These win over the
+    /// study words — "Full Movie in Hindi" stays a film even on a profile
+    /// named after your course.
+    private static let funURLs = ["/shorts/", "/reel", "/watch/movie", "/movie/", "/tv/",
+                                  "netflix.com", "primevideo", "hotstar", "jiocinema",
+                                  "twitch.tv", "instagram.com", "imdb.com/video"]
+    private static let funPhrases = ["#shorts", "#short", "#reels", "#funny", "#comedy", "#meme",
+                                     "#trending", "#fyp", "full movie", "official trailer", "trailer",
+                                     "official video", "music video", "lyrics", "lyrical", "song",
+                                     "meme", "reacts", "vlog", "prank", "web series",
+                                     "podcast clip", "match highlights"]
+
+    /// Coursework names that carry no "lecture" word: "W2_L4: …", "Lec 12",
+    /// "Week 3 …", and the subjects themselves.
+    private static let courseCodeRegex = try! NSRegularExpression(
+        pattern: #"\b(w\d{1,2}\s*[_\-. ]\s*l\d{1,2}|lec(ture)?\s*-?\s*\d{1,3}|week\s*-?\s*\d{1,2}|l\d{1,2}\s*[:.-])"#,
+        options: [.caseInsensitive])
+    private static let subjectPhrases = [
+        "random variable", "probability", "statistics", "calculus", "linear algebra",
+        "matrix", "matrices", "differential equation", "integration", "derivative",
+        "algorithm", "data structure", "machine learning", "deep learning", "neural network",
+        "python", "java ", "programming", "dbms", "database", "operating system",
+        "computer network", "thermodynamics", "electrostatics", "kinematics",
+        "organic chemistry", "physics", "chemistry", "biology", "mathematics", "maths",
+        "theorem", "derivation", "gate ", "jee", "neet", "upsc", "one shot"
+    ]
+
+    /// A page title with the browser's furniture taken off: Chrome's
+    /// " - Audio playing - Google Chrome - <profile>", a leading "(233) "
+    /// unread count, and — once it is known to be one — Safari's profile
+    /// prefix ("IITM 2027 — …").
+    static func pageTitle(app: String, title: String, store: Store?) -> String {
+        var t = title
+        for marker in [" - Audio playing", " - High memory usage", " - Google Chrome", " - Microsoft Edge", " - Brave"] {
+            if let r = t.range(of: marker) { t = String(t[..<r.lowerBound]) }
+        }
+        if let r = t.range(of: #"^\(\d+\)\s*"#, options: .regularExpression) { t.removeSubrange(r) }
+        if let store = store, let r = t.range(of: " — ") {
+            let prefix = String(t[..<r.lowerBound])
+            if prefix.split(separator: " ").count <= 4,
+               store.isTitlePrefixProfile(app: app, prefix: prefix) {
+                t = String(t[r.upperBound...])
+            }
+        }
+        return t.trimmingCharacters(in: .whitespaces)
+    }
+
+    /// Whether a watched video is study material, and why. Your own rule
+    /// decides first (a rule filing it under anything else means "not
+    /// study"), then entertainment markers, then learning hosts and course
+    /// words. Only study gets the revision ladder.
+    static func studyVerdict(app: String, title: String, url: String?,
+                             store: Store?) -> (study: Bool, reason: String) {
+        if let cat = store?.ruleCategory(app: app, title: title) {
+            return (cat == "Study", "your rule: \(cat)")
+        }
+        let page = pageTitle(app: app, title: title, store: store).lowercased()
+        let u = (url ?? "").lowercased()
+        if let m = funURLs.first(where: { u.contains($0) }) { return (false, "entertainment (\(m))") }
+        if let m = funPhrases.first(where: { page.contains($0) }) { return (false, "entertainment (\"\(m)\")") }
+        if !u.isEmpty, let h = studyHosts.first(where: { u.contains($0) }) { return (true, "learning site \(h)") }
+        let hay = page + " " + u
+        if let p = studyPhrases.first(where: { hay.contains($0) }) { return (true, "\"\(p)\"") }
+        if let w = studyWords.first(where: { containsWord($0, in: page) }) { return (true, "\"\(w)\"") }
+        if courseCodeRegex.firstMatch(in: page, options: [], range: NSRange(page.startIndex..., in: page)) != nil {
+            return (true, "course code")
+        }
+        if let s = subjectPhrases.first(where: { page.contains($0) }) { return (true, "subject \"\(s.trimmingCharacters(in: .whitespaces))\"") }
+        return (false, "no study signs")
+    }
+
     /// A named video site or app: the built-in list plus the user's own.
     static func knownVideoSource(_ haystack: String) -> Bool {
         if videoMarkers.contains(where: { haystack.contains($0) }) { return true }
@@ -529,32 +619,61 @@ enum Extractors {
     /// is system-wide (a Zoom call in another window holds it too) and a brand
     /// name in a *title* is just browsing, so those two alone never suffice —
     /// but a brand-named *app* (the Prime Video app, say) is the window itself.
+    /// Apps and pages that are never "a video you watched", whatever plays in
+    /// them: a voice note's "0:14 / 1:02" in a chat, an App Store preview,
+    /// your own local dashboards and dev servers, a mail inbox, a search page.
+    private static let neverVideoApps = ["telegram", "whatsapp", "messages", "app store",
+                                         "finder", "mail", "system settings", "slack"]
+    private static let neverVideoURLs = ["127.0.0.1", "localhost", "mail.google.com",
+                                         "google.com/search", "studio.youtube.com"]
+
+    static func neverVideo(app: String, url: String?) -> Bool {
+        let a = app.lowercased(), u = (url ?? "").lowercased()
+        if neverVideoApps.contains(where: { a.contains($0) }) { return true }
+        // A media file opened from a local server is still a video.
+        if u.hasSuffix(".mp4") || u.contains(".m3u8") { return false }
+        return !u.isEmpty && neverVideoURLs.contains(where: { u.contains($0) })
+    }
+
+    /// `score` is the window's own evidence plus the system-wide signals;
+    /// `windowScore` is the window's alone. Audio and "display kept awake"
+    /// belong to the whole Mac — music in another app, a call — so they used
+    /// to lift any page with a Mute button (an Amazon product page, a quest
+    /// timer) over the line. They now only make a real video count sooner.
     static func videoScore(app: String, title: String, url: String?,
                            signals: PlayerSignals) -> (score: Int, direct: Bool, reasons: [String]) {
+        let r = videoEvidence(app: app, title: title, url: url, signals: signals)
+        return (r.score, r.windowScore >= 3, r.reasons)
+    }
+
+    static func videoEvidence(app: String, title: String, url: String?,
+                              signals: PlayerSignals) -> (score: Int, windowScore: Int, reasons: [String]) {
         let a = app.lowercased()
         let u = (url ?? "").lowercased()
         let haystack = (title + " " + app + " " + (url ?? "")).lowercased()
 
-        var score = 0
+        var score = 0, windowScore = 0
         var reasons: [String] = []
-        func add(_ points: Int, _ why: String) { score += points; reasons.append(why) }
+        func add(_ points: Int, _ why: String, window: Bool = true) {
+            score += points
+            if window { windowScore += points }
+            reasons.append(why)
+        }
 
         if videoApps.contains(where: { a.contains($0) }) { add(3, "player app") }
         if signals.timecode { add(3, "timecode") }
         if signals.controls { add(2, "player controls") }
-        if signals.audio { add(2, "audio playing") }
-        if signals.mediaAssertion { add(2, "display kept awake") }
+        if signals.audio { add(2, "audio playing", window: false) }
+        if signals.mediaAssertion { add(2, "display kept awake", window: false) }
         if !u.isEmpty && videoURLMarkers.contains(where: { u.contains($0) }) { add(2, "video url") }
-        if knownVideoSource(haystack) { add(2, "known source") }
+        // A brand in the *app* name is the window itself; in a title it is
+        // browsing until the page shows a player too.
+        if knownVideoSource(a) { add(2, "known source") }
+        else if knownVideoSource(haystack) { add(signals.timecode || signals.controls || !u.isEmpty ? 2 : 1, "known source") }
         // A learning host (college portal, LMS) tips the scale — a lecture
         // playing there shouldn't need a brand name to be believed.
         if !u.isEmpty && studyHosts.contains(where: { u.contains($0) }) { add(1, "learning site") }
-
-        let direct = signals.timecode || signals.controls
-            || videoApps.contains(where: { a.contains($0) })
-            || (!u.isEmpty && videoURLMarkers.contains(where: { u.contains($0) }))
-            || knownVideoSource(a)
-        return (score, direct, reasons)
+        return (score, windowScore, reasons)
     }
 
     /// Last ~20 detection decisions, so "why didn't my lecture appear?" can be
@@ -595,11 +714,12 @@ enum Extractors {
         // With both text and URL capture switched off there is no evidence to
         // weigh, so fall back to the old name-only rule rather than see nothing.
         let blind = !Config.shared.captureText && !Config.shared.captureURLs
-        let (score, direct, reasons) = videoScore(app: app, title: title, url: url, signals: signals)
-        let why = reasons.joined(separator: ", ")
         let label = title.isEmpty ? (canonical ?? "") : title
-        guard blind ? knownVideoSource(haystack) : (score >= 3 && direct) else {
-            if score > 0 { logDecision("not a video (score \(score): \(why)) — \(label.prefix(60))") }
+        if neverVideo(app: app, url: url) { return false }
+        let (score, windowScore, reasons) = videoEvidence(app: app, title: title, url: url, signals: signals)
+        let why = reasons.joined(separator: ", ")
+        guard blind ? knownVideoSource(haystack) : windowScore >= 3 else {
+            if score > 0 { logDecision("not a video (window \(windowScore), total \(score): \(why)) — \(label.prefix(60))") }
             return false
         }
 
@@ -617,20 +737,19 @@ enum Extractors {
         guard let (factId, isNew) = store.recordWatch(title: cleanTitle, url: canonical, source: app,
                                                       secs: newSecs, ts: ts) else { return false }
         let logged = cleanTitle.isEmpty ? label : cleanTitle
+        // Only study material goes on the 1/3/7/14/30 revision ladder; a
+        // film or a short is logged as watched and left alone. Judged again
+        // on every continuation, because the first minute's title may not be
+        // the one that settles — but a ladder is never reset once it exists.
+        let verdict = studyVerdict(app: app, title: title, url: url, store: store)
         if isNew {
-            logDecision("watched (score \(score): \(why)) — \(logged.prefix(60))")
-            // Study material auto-enrolls in the revision ladder (configurable).
-            // Anything a user rule files under Study counts as well — that's
-            // the escape hatch for a site none of the built-in lists know
-            // about. Only a NEW entry enrolls: a same-day continuation must
-            // not reset the 1/3/7/14/30 ladder.
-            let isStudy = isStudyMaterial(haystack)
-                || store.categoryFor(app: app, title: title, url: url) == "Study"
-            if Config.shared.autoRevise && isStudy {
-                store.addRevisionLadder(factId: factId, baseTs: ts)
-            }
+            logDecision("watched, \(verdict.study ? "study" : "not study") (\(verdict.reason); score \(score): \(why)) — \(logged.prefix(60))")
         } else if newSecs >= 30 {
             logDecision("watch time +\(Int(newSecs / 60))m \(Int(newSecs) % 60)s — \(logged.prefix(60))")
+        }
+        if Config.shared.autoRevise && verdict.study && !store.hasRevisionLadder(factId: factId) {
+            store.addRevisionLadder(factId: factId, baseTs: ts)
+            if !isNew { logDecision("now study (\(verdict.reason)), revision ladder added — \(logged.prefix(60))") }
         }
         return true
     }

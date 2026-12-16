@@ -5,6 +5,8 @@ import SwiftUI
 final class AppState {
     static let shared = AppState()
     var tracker: Tracker?
+    /// The dashboard address with its token, for reminders to link to.
+    var dashboardURL: String?
 }
 
 class AppDelegate: NSObject, NSApplicationDelegate {
@@ -28,6 +30,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         store = Store()
         Config.shared.load(from: store)
+        // Once: tidy what the old, looser rules filed (see cleanupJunkV4).
+        store.cleanupJunkV4()
 
         // Start with macOS from now on (opt-in happens on the first launch;
         // afterwards this just mirrors whatever the user chose).
@@ -43,6 +47,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         scheduler = ReminderScheduler(store: store)
         httpServer = HttpServer(store: store)
+        AppState.shared.dashboardURL = httpServer.dashboardURL
         relay = RelayClient(store: store)
 
         // Restart the relay tunnel whenever the account gets (re)paired.

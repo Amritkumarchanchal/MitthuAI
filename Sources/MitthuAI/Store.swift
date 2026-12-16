@@ -77,6 +77,22 @@ final class Store {
             db.exec("ALTER TABLE events ADD COLUMN manual_category INTEGER DEFAULT 0;")
         }
 
+        // Where an item was seen — the page it came from — so a reminder can
+        // take you back to it. Older items get it from the screen capture
+        // stored alongside them (same app and window, within two minutes).
+        if !columnExists(table: "facts", column: "url") {
+            db.exec("ALTER TABLE facts ADD COLUMN url TEXT DEFAULT '';")
+            db.exec("""
+                UPDATE facts SET url = COALESCE((
+                    SELECT c.url FROM chunks c
+                    WHERE c.app || ': ' || c.title = facts.source
+                      AND c.url IS NOT NULL AND c.url != ''
+                      AND ABS(c.ts - facts.created_ts) < 120
+                    ORDER BY ABS(c.ts - facts.created_ts) LIMIT 1), '')
+                WHERE kind IN ('deadline', 'bill') AND status = 'open';
+                """)
+        }
+
         db.exec("""
         CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(text, content='chunks', content_rowid='id');
         """)
@@ -136,6 +152,13 @@ final class Store {
     /// (app-matched, then longest title pattern) and, on a tie, the newest rule.
     /// Falls back to the built-in heuristic.
     func categoryFor(app: String, title: String, url: String? = nil) -> String {
+        if let cat = ruleCategory(app: app, title: title) { return cat }
+        return Extractors.heuristicCategory(app: app, title: title, url: url)
+    }
+
+    /// The category one of the user's own rules gives this, or nil when no
+    /// rule matches — so callers can tell "you said so" from a guess.
+    func ruleCategory(app: String, title: String) -> String? {
         let rows = db.query("""
             SELECT category FROM rules
             WHERE (app = ? AND title_pattern != '' AND ? LIKE '%' || title_pattern || '%')
@@ -145,30 +168,57 @@ final class Store {
             LIMIT 1
             """, [app, title, app, title])
         if let cat = rows.first?.str("category"), !cat.isEmpty { return cat }
-        return Extractors.heuristicCategory(app: app, title: title, url: url)
+        return nil
     }
 
-    /// Add a rule, then retroactively re-tag matching past events. Also pulls
-    /// in same-title activity within ±10 minutes of any match (so a video you
-    /// flicked away from and back to lands in one category). Stretches the user
-    /// tagged by hand are left alone — a rule is a general statement, a chip tap
-    /// is a specific one, and the specific one wins.
-    func addRule(app: String, titlePattern: String, category: String) {
+    /// Save a rule. It labels activity **from now on** — every event is
+    /// categorized as it is captured (`insertEvent` → `categoryFor`), so a new
+    /// rule needs to do nothing else to take effect. Days already recorded keep
+    /// the labels they were recorded with, so writing a rule today can't quietly
+    /// redraw last week's donut, focus score or Trends.
+    ///
+    /// `backfill` is the opt-in escape hatch, for when re-labelling the past is
+    /// exactly what you meant. Returns how many past events it changed (0 when
+    /// forward-only).
+    @discardableResult
+    func addRule(app: String, titlePattern: String, category: String,
+                 backfill: Bool = false) -> Int {
         db.run("INSERT INTO rules (app, title_pattern, category) VALUES (?, ?, ?)",
                [app, titlePattern, category])
+        guard backfill else { return 0 }
+        return retagHistory(app: app, titlePattern: titlePattern, category: category)
+    }
 
+    /// Re-label past activity matching a rule, pulling in same-title activity
+    /// within ±10 minutes of any match (so a video you flicked away from and
+    /// back to lands in one category). Only ever runs when asked for — see
+    /// `addRule(backfill:)`.
+    ///
+    /// Stretches the user tagged by hand are left alone: a rule is a general
+    /// statement, a chip tap is a specific one, and the specific one wins.
+    /// Returns the number of events whose category actually changed.
+    @discardableResult
+    func retagHistory(app: String, titlePattern: String, category: String) -> Int {
         var conds: [String] = []
-        var params: [Any?] = [category]
-        if !app.isEmpty { conds.append("app = ?"); params.append(app) }
-        if !titlePattern.isEmpty { conds.append("title LIKE '%' || ? || '%'"); params.append(titlePattern) }
-        guard !conds.isEmpty else { return }
+        var whereParams: [Any?] = []
+        if !app.isEmpty { conds.append("app = ?"); whereParams.append(app) }
+        if !titlePattern.isEmpty { conds.append("title LIKE '%' || ? || '%'"); whereParams.append(titlePattern) }
+        guard !conds.isEmpty else { return 0 }
         let whereClause = conds.joined(separator: " AND ")
+
+        var params: [Any?] = [category]
+        params.append(contentsOf: whereParams)
+
+        let changed = db.query("""
+            SELECT COUNT(*) AS n FROM events
+            WHERE is_idle = 0 AND manual_category = 0 AND category != ? AND \(whereClause)
+            """, params).first?.int("n") ?? 0
 
         db.run("UPDATE events SET category = ? WHERE is_idle = 0 AND manual_category = 0 AND \(whereClause)", params)
 
         // ±10-minute same-title expansion.
         let matched = db.query("SELECT DISTINCT title, ts_start, ts_end FROM events WHERE is_idle = 0 AND \(whereClause)",
-                               Array(params.dropFirst()))
+                               whereParams)
         for m in matched {
             let title = m.str("title")
             guard !title.isEmpty else { continue }
@@ -178,27 +228,20 @@ final class Store {
                   AND ts_start >= ? AND ts_start <= ?
                 """, [category, title, m.double("ts_start") - 600, m.double("ts_end") + 600])
         }
+        return changed
     }
 
-    /// Tag a single observed title directly ("this video is Study"): REPLACES any
-    /// existing rule for that exact app+title (so re-tapping a different category
-    /// actually switches it, instead of stacking a conflicting rule), then
-    /// re-tags matching history. The title's own events are marked hand-tagged,
-    /// so a broader rule — including the built-in "Safari + YouTube →
-    /// Entertainment" — can never take this title back off you.
+    /// Learn a title ("this video is Study"): REPLACES any existing rule for that
+    /// exact app+title, so re-tapping a different category switches it instead of
+    /// stacking a conflicting rule. Forward-only, like every rule — it says what
+    /// this title means from now on and rewrites no history of its own.
+    ///
+    /// Re-labelling the minutes you are looking at is `categorizeSession`'s job,
+    /// scoped to the row you tapped.
     func categorizeTitle(app: String, title: String, category: String) {
         // Drop any prior exact-title rule for this app so only one wins.
         db.run("DELETE FROM rules WHERE app = ? AND title_pattern = ?", [app, title])
         addRule(app: app, titlePattern: title, category: category)
-        // Directly re-tag this exact title too (covers app-agnostic matches and
-        // ensures an immediate switch even if the LIKE expansion missed edges).
-        if app.isEmpty {
-            db.run("UPDATE events SET category = ?, manual_category = 1 WHERE is_idle = 0 AND title = ?",
-                   [category, title])
-        } else {
-            db.run("UPDATE events SET category = ?, manual_category = 1 WHERE is_idle = 0 AND app = ? AND title = ?",
-                   [category, app, title])
-        }
     }
 
     /// What tapping a chip on a timeline row actually means: *this stretch of my
@@ -210,10 +253,16 @@ final class Store {
     /// and the focus score still called it Other. Everything inside the row's own
     /// span moves together, and the headline title still becomes a rule so the
     /// same page is categorized on sight next time.
+    ///
+    /// This is the one place that reaches backwards without being asked, and it
+    /// reaches exactly as far as the row you tapped: you are pointing at those
+    /// minutes on screen and saying what they were. Other days keep the labels
+    /// they were recorded with — tap them too if you want them changed.
     func categorizeSession(app: String, title: String, category: String,
                            from: Double, to: Double) {
         categorizeTitle(app: app, title: title, category: category)
         guard to > from else { return }
+
         var sql = """
             UPDATE events SET category = ?, manual_category = 1
             WHERE is_idle = 0 AND ts_start >= ? AND ts_start <= ?
@@ -221,32 +270,30 @@ final class Store {
         var params: [Any?] = [category, from, to]
         if !app.isEmpty { sql += " AND app = ?"; params.append(app) }
         db.run(sql, params)
+
+        // ±10 minutes either side of the row, for the titles that were in it: a
+        // video you flicked away from and back to is one thing, not two, and the
+        // gap is often just wider than the 3-minute merge that built the row.
+        var titlesSQL = "SELECT DISTINCT title FROM events WHERE is_idle = 0 AND ts_start >= ? AND ts_start <= ?"
+        var titleParams: [Any?] = [from, to]
+        if !app.isEmpty { titlesSQL += " AND app = ?"; titleParams.append(app) }
+        for row in db.query(titlesSQL, titleParams) {
+            let rowTitle = row.str("title")
+            guard !rowTitle.isEmpty else { continue }
+            db.run("""
+                UPDATE events SET category = ?, manual_category = 1
+                WHERE is_idle = 0 AND title = ? AND ts_start >= ? AND ts_start <= ?
+                """, [category, rowTitle, from - 600, to + 600])
+        }
     }
 
+    /// Stop a rule applying to new activity. Days already recorded keep the
+    /// labels they were given: a rule never reaches backwards unless asked, and
+    /// deleting one doesn't reach backwards either. (Which means an opt-in
+    /// backfill is not undone by deleting the rule that performed it — the
+    /// dashboard says so before you tick the box.)
     func deleteRule(id: Int) {
-        // Deleting the very rule a chip tap created is the user taking that tap
-        // back, so those events give up their hand-tagged protection and fall
-        // back to whatever the remaining rules say.
-        if let r = db.query("SELECT app, title_pattern FROM rules WHERE id = ?", [id]).first {
-            let app = r.str("app"), pattern = r.str("title_pattern")
-            if !pattern.isEmpty && app.isEmpty {
-                db.run("UPDATE events SET manual_category = 0 WHERE title = ?", [pattern])
-            } else if !pattern.isEmpty {
-                db.run("UPDATE events SET manual_category = 0 WHERE app = ? AND title = ?", [app, pattern])
-            }
-        }
         db.run("DELETE FROM rules WHERE id = ?", [id])
-        recategorizeAll()
-    }
-
-    /// Recompute every non-idle event's category from the current rule set,
-    /// leaving hand-tagged stretches as the user set them.
-    private func recategorizeAll() {
-        let events = db.query("SELECT id, app, title, url FROM events WHERE is_idle = 0 AND manual_category = 0")
-        for e in events {
-            let cat = categoryFor(app: e.str("app"), title: e.str("title"), url: e.str("url"))
-            db.run("UPDATE events SET category = ? WHERE id = ?", [cat, e.int("id")])
-        }
     }
 
     func focusStatsForDate(_ dateStr: String) -> (focus: Double, multitask: Double) {
@@ -613,19 +660,24 @@ final class Store {
 
     @discardableResult
     func addFact(kind: String, title: String, detail: String, dueTs: Double?, source: String,
-                 note: String = "") -> Int64? {
+                 note: String = "", url: String? = nil) -> Int64? {
         let existing = db.query("SELECT id FROM facts WHERE kind = ? AND title = ?", [kind, title])
         if !existing.isEmpty { return nil }
         let id = db.run("""
-            INSERT OR IGNORE INTO facts (kind, title, detail, due_ts, created_ts, source, status, note)
-            VALUES (?, ?, ?, ?, ?, ?, 'open', ?)
-            """, [kind, title, detail, dueTs, Date().timeIntervalSince1970, source, Store.cleanNote(note)])
+            INSERT OR IGNORE INTO facts (kind, title, detail, due_ts, created_ts, source, status, note, url)
+            VALUES (?, ?, ?, ?, ?, ?, 'open', ?, ?)
+            """, [kind, title, detail, dueTs, Date().timeIntervalSince1970, source, Store.cleanNote(note), url ?? ""])
         guard id > 0 else { return nil }
         if let due = dueTs {
+            // An item spotted on screen is something you are looking at right
+            // now, so a nudge that would fire within two hours of it only
+            // repeats what you just read — that was most of the notifications.
+            // It still sits in Brain with its due date; you can set one by
+            // hand with 📅 (setFactDue doesn't apply this rule).
             let dayBefore = due - 86400
-            let now = Date().timeIntervalSince1970
-            if dayBefore > now { addReminder(factId: id, fireTs: dayBefore, intervalIdx: -1) }
-            if due > now { addReminder(factId: id, fireTs: due, intervalIdx: -1) }
+            let soonest = Date().timeIntervalSince1970 + Store.minNudgeLead
+            if dayBefore > soonest { addReminder(factId: id, fireTs: dayBefore, intervalIdx: -1) }
+            if due > soonest { addReminder(factId: id, fireTs: due, intervalIdx: -1) }
         }
         return id
     }
@@ -659,9 +711,12 @@ final class Store {
         if let row = existing.first {
             let id = Int64(row.int("id"))
             db.run("UPDATE facts SET watch_secs = watch_secs + ? WHERE id = ?", [max(0, secs), id])
-            // The stretch that opened the entry may have had no title to give
-            // (fullscreen); once macOS names the video, the entry takes the name.
-            if row.str("title").isEmpty && !title.isEmpty { setFactTitle(id: id, title: title) }
+            // The entry opens as soon as a minute has been watched, when the
+            // title that held the screen longest may not have settled yet. A
+            // later, better answer for the same video replaces it — a watched
+            // title is read from the window, never typed, so there is nothing of
+            // the user's to lose here (their own words live in `note`).
+            if !title.isEmpty && row.str("title") != title { setFactTitle(id: id, title: title) }
             return (id, false)
         }
         let id = db.run("""
@@ -670,6 +725,29 @@ final class Store {
             """, [title, url ?? "", ts, source, max(0, secs)])
         guard id > 0 else { return nil }
         return (id, true)
+    }
+
+    static let minNudgeLead: Double = 2 * 3600
+
+    /// Whether this item already has a live revision ladder.
+    func hasRevisionLadder(factId: Int64) -> Bool {
+        return !db.query("""
+            SELECT 1 FROM reminders WHERE fact_id = ? AND interval_idx >= 0 AND status != 'cancelled' LIMIT 1
+            """, [factId]).isEmpty
+    }
+
+    /// Safari prefixes every window title with the profile name —
+    /// "IITM 2027 — Amazon.in: …" — so a profile called after a course made
+    /// every page in it, shopping included, look like study material. A
+    /// prefix that has fronted many different titles is a profile, not part
+    /// of a page's name.
+    func isTitlePrefixProfile(app: String, prefix: String) -> Bool {
+        guard !prefix.isEmpty else { return false }
+        let n = db.query("""
+            SELECT COUNT(DISTINCT title) AS n FROM events
+            WHERE app = ? AND title LIKE ? AND ts_start >= ?
+            """, [app, prefix + " — %", Date().timeIntervalSince1970 - 30 * 86400]).first?.int("n") ?? 0
+        return n >= 8
     }
 
     func addReminder(factId: Int64, fireTs: Double, intervalIdx: Int) {
@@ -726,6 +804,86 @@ final class Store {
         if due > now { addReminder(factId: id, fireTs: due, intervalIdx: -1) }
     }
 
+    /// One-time cleanup after the extractor and video rules were tightened
+    /// (Dec 2026). Re-reads every open item with the new rules:
+    ///
+    /// - a deadline or bill whose source line the new rules would not turn
+    ///   into a task — a chat timestamp, "Due to …", a "today" newsletter
+    ///   line, Finder — is dismissed and its pending nudges cancelled;
+    /// - one whose line names an explicit year and now reads as a different
+    ///   day (the "Due Dec 31, 2027" filed as due today) gets that date back;
+    /// - a "video" from a chat app, local page, inbox or search page is
+    ///   dismissed;
+    /// - a watched video that was auto-enrolled for revision but is not study
+    ///   material keeps its entry and loses its pending revision reminders.
+    ///   A ladder you started yourself with "revise" is left alone.
+    ///
+    /// Nothing is deleted. The ids it touched are kept under
+    /// `junk_cleanup_v4_ids`, so the run can be undone by hand. Runs once.
+    @discardableResult
+    func cleanupJunkV4(force: Bool = false) -> [String: Int] {
+        guard force || setting("junk_cleanup_v4") != "1" else { return [:] }
+        var dismissed: [Int64] = [], redated: [Int64] = [], unladdered: [Int64] = []
+        let yearRe = try! NSRegularExpression(pattern: #"\b(19|20)\d{2}\b"#)
+
+        for f in db.query("SELECT id, kind, detail, source, due_ts FROM facts WHERE status = 'open' AND kind IN ('deadline','bill')") {
+            let id = Int64(f.int("id"))
+            let source = f.str("source")
+            let app = source.components(separatedBy: ":").first?.lowercased() ?? ""
+            let line = Extractors.stripChatStamps(f.str("detail").replacingOccurrences(of: "\n", with: " "))
+            let keep = !Extractors.noFactApps.contains(app)
+                && line.count > 8
+                && DateParse.candidateReason(in: line) != nil
+                && DateParse.rejectionReason(in: line) == nil
+                && DateParse.dueDate(in: line) != nil
+            guard keep else { dismissed.append(id); continue }
+            // Re-date only when the line carries its own year: a relative
+            // "tomorrow" meant tomorrow *then*, and re-reading it now would move it.
+            // The year must be part of the date itself — "GATE 2027 prep
+            // from tomorrow" has a year, but its date is still "tomorrow".
+            guard let found = DateParse.dueDate(in: line),
+                  yearRe.firstMatch(in: found.matched, options: [],
+                                    range: NSRange(location: 0, length: (found.matched as NSString).length)) != nil
+            else { continue }
+            let resolved = DateParse.applyOrder(found, order: Config.shared.dateOrder)
+            let old = Date(timeIntervalSince1970: f.double("due_ts"))
+            let new = Date(timeIntervalSince1970: resolved.ts)
+            if f.double("due_ts") == 0 || !Calendar.current.isDate(old, inSameDayAs: new) {
+                setFactDue(id: id, dueTs: resolved.ts)
+                redated.append(id)
+            }
+        }
+
+        for f in db.query("SELECT id, title, source, detail, created_ts FROM facts WHERE status = 'open' AND kind = 'watched'") {
+            let id = Int64(f.int("id"))
+            let app = f.str("source")
+            let url = f.str("detail").isEmpty ? nil : f.str("detail")
+            if Extractors.neverVideo(app: app, url: url) { dismissed.append(id); continue }
+            guard !Extractors.studyVerdict(app: app, title: f.str("title"), url: url, store: self).study else { continue }
+            // Auto-enrolment bases the ladder on when the video was first
+            // seen; a manual "revise" bases it on the tap. Only undo the first.
+            guard let first = db.query("""
+                SELECT fire_ts FROM reminders WHERE fact_id = ? AND interval_idx = 0 ORDER BY id DESC LIMIT 1
+                """, [id]).first,
+                  abs(first.double("fire_ts") - (f.double("created_ts") + 86400)) < 120 else { continue }
+            let pending = db.query("""
+                SELECT 1 FROM reminders WHERE fact_id = ? AND interval_idx >= 0 AND status = 'pending' LIMIT 1
+                """, [id])
+            guard !pending.isEmpty else { continue }
+            db.run("UPDATE reminders SET status = 'cancelled' WHERE fact_id = ? AND interval_idx >= 0 AND status = 'pending'", [id])
+            unladdered.append(id)
+        }
+
+        for id in dismissed { setFactStatus(id: id, status: "dismissed") }
+        let ids = ["dismissed": dismissed, "redated": redated, "unladdered": unladdered]
+            .map { k, v in k + "=" + v.map(String.init).joined(separator: ",") }.sorted().joined(separator: ";")
+        setSetting("junk_cleanup_v4_ids", ids)
+        setSetting("junk_cleanup_v4", "1")
+        let counts = ["dismissed": dismissed.count, "redated": redated.count, "unladdered": unladdered.count]
+        print("MitthuAI: cleanup v4 — \(counts)")
+        return counts
+    }
+
     /// One-time repair after the date parser was fixed. Extracted deadlines
     /// keep their original sentence in `detail`, so the corrected parser can
     /// re-read them: a different date is written back, and a line that no
@@ -756,7 +914,14 @@ final class Store {
     }
 
     func openFacts() -> [[String: Any]] {
-        return db.query("SELECT * FROM facts WHERE status = 'open' ORDER BY COALESCE(due_ts, 9e12) ASC, created_ts DESC LIMIT 100")
+        // `ladder` tells Brain which watched videos are study (on the
+        // revision ladder) and which were just watched.
+        return db.query("""
+            SELECT facts.*, EXISTS(SELECT 1 FROM reminders r WHERE r.fact_id = facts.id
+                                   AND r.interval_idx >= 0 AND r.status != 'cancelled') AS ladder
+            FROM facts WHERE status = 'open'
+            ORDER BY COALESCE(due_ts, 9e12) ASC, created_ts DESC LIMIT 100
+            """)
     }
 
     func importantToday() -> [String: Any] {
@@ -790,7 +955,8 @@ final class Store {
 
     func pendingReminders(before ts: Double) -> [[String: Any]] {
         return db.query("""
-            SELECT r.id AS reminder_id, r.fire_ts, r.interval_idx, f.id AS fact_id, f.kind, f.title, f.note
+            SELECT r.id AS reminder_id, r.fire_ts, r.interval_idx, f.id AS fact_id, f.kind, f.title, f.note,
+                   f.detail, f.source, f.url, f.created_ts, f.due_ts
             FROM reminders r JOIN facts f ON f.id = r.fact_id
             WHERE r.status = 'pending' AND r.fire_ts <= ? AND f.status = 'open'
             ORDER BY r.fire_ts ASC LIMIT 20

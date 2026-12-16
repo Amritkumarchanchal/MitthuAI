@@ -38,8 +38,15 @@ enum DateParse {
     /// A date said in words rather than digits. On its own this means nothing —
     /// "tomorrow" appears in plenty of chatter — so it only counts alongside an
     /// action word below.
+    ///
+    /// "today" and "tonight" are deliberately absent. A line seen *today* that
+    /// says "today" is almost always chatter — "Top 5 stories to read today",
+    /// "Here's your trivia for today", a chat's "Today at 11:14 PM" — and
+    /// anything due that same day reached you while you were already looking
+    /// at it, so a nudge an hour later only added noise. A real "deadline is
+    /// TODAY" still counts, through its deadline word.
     static let relativeWords = [
-        "tomorrow", "today", "tonight", "this week", "next week", "this weekend",
+        "tomorrow", "this week", "next week", "this weekend",
         "this monday", "this tuesday", "this wednesday", "this thursday",
         "this friday", "this saturday", "this sunday",
         "next monday", "next tuesday", "next wednesday", "next thursday",
@@ -72,8 +79,27 @@ enum DateParse {
         "shop now", "buy now", "order now", "% off", "discount", "coupon",
         "sale", "deal", "offer ends", "limited time", "hurry", "too late",
         "free trial", "upgrade now", "unsubscribe", "keep them yours",
-        "best price", "lowest price", "cart", "checkout"
+        "best price", "lowest price", "cart", "checkout",
+        // newsletters, ads and channel promos that kept turning into tasks
+        "promo", "bonus", "claim your", "win offers", "join our channel",
+        "registration is free", "for free", "sponsored", "ad:", "trivia",
+        "stories to read", "newsletter", "webinar replay"
     ]
+
+    /// "due" as a cause, not a deadline: "Due to Chinese regulations…",
+    /// "Not seen, due to privacy". Masked with same-length filler so offsets
+    /// into the line stay valid for `keywordRange`.
+    private static let causalDueRegex = try! NSRegularExpression(
+        pattern: #"\bdue\s+to\b"#, options: [.caseInsensitive])
+
+    private static func maskCausalDue(_ lower: String) -> String {
+        let ns = NSMutableString(string: lower)
+        for m in causalDueRegex.matches(in: lower, options: [],
+                                        range: NSRange(location: 0, length: ns.length)).reversed() {
+            ns.replaceCharacters(in: NSRange(location: m.range.location, length: 3), with: "~~~")
+        }
+        return ns as String
+    }
 
     private static let inNDaysRegex = try! NSRegularExpression(
         pattern: #"\bin\s+\d{1,3}\s+days?\b"#, options: [.caseInsensitive])
@@ -81,11 +107,27 @@ enum DateParse {
     /// Why this line is worth reading for a date — nil when it isn't.
     /// Either an explicit deadline word, or a spoken date next to something
     /// the user has to do ("Join us tomorrow").
+    /// A deadline keyword as whole words — "due" must not fire inside
+    /// "Duet" or "subdued", nor "renew" inside "renewable".
+    private static let keywordRegexes: [(String, NSRegularExpression)] = dueKeywords.map {
+        ($0, try! NSRegularExpression(pattern: #"\b"# + NSRegularExpression.escapedPattern(for: $0) + #"\b"#,
+                                      options: [.caseInsensitive]))
+    }
+
+    /// A line this long is a paragraph of prose — an article, a newsletter
+    /// blurb, a chat preview — not the statement of something to do. A spoken
+    /// "tomorrow" in one is chatter; even a deadline word needs a shorter line.
+    private static let maxWordsRelative = 25
+    private static let maxWordsKeyword = 45
+
     static func candidateReason(in line: String) -> String? {
-        let lower = line.lowercased()
-        if let kw = dueKeywords.first(where: { lower.contains($0) }) {
-            return "deadline word \"\(kw)\""
+        let lower = maskCausalDue(line.lowercased())
+        let words = lower.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).count
+        let range = NSRange(location: 0, length: (lower as NSString).length)
+        if let kw = keywordRegexes.first(where: { $0.1.firstMatch(in: lower, options: [], range: range) != nil })?.0 {
+            return words <= maxWordsKeyword ? "deadline word \"\(kw)\"" : nil
         }
+        guard words <= maxWordsRelative else { return nil }
         let relative = relativeWords.first(where: { lower.contains($0) })
             ?? (has(inNDaysRegex, lower) ? "in N days" : nil)
         guard let rel = relative else { return nil }
@@ -114,6 +156,7 @@ enum DateParse {
         if let p = promoWords.first(where: { lower.contains($0) }) {
             return "promotional (\"\(p)\")"
         }
+        if lower.contains("save ") && lower.contains("%") { return "promotional (\"save …%\")" }
         // Fragments like "Expires today" or a clipped "urn Before 31st July"
         // can't be acted on later, whatever date they carry.
         let words = lower.split(whereSeparator: { !$0.isLetter && !$0.isNumber })
@@ -166,10 +209,12 @@ enum DateParse {
 
     /// Where the deadline keyword sits, so the date can be anchored to it.
     static func keywordRange(in line: String) -> Range<String.Index>? {
-        let lower = line.lowercased()
+        let lower = maskCausalDue(line.lowercased())
         var best: Range<String.Index>? = nil
-        for kw in dueKeywords {
-            if let r = lower.range(of: kw) {
+        let full = NSRange(location: 0, length: (lower as NSString).length)
+        for (_, re) in keywordRegexes {
+            if let m = re.firstMatch(in: lower, options: [], range: full),
+               let r = Range(m.range, in: lower) {
                 // Earliest keyword wins: the date usually follows it.
                 if best == nil || r.lowerBound < best!.lowerBound {
                     best = Range(uncheckedBounds: (r.lowerBound, r.upperBound))
@@ -197,7 +242,12 @@ enum DateParse {
 
         var candidates: [(date: Date, range: NSRange)] = []
         detector?.enumerateMatches(in: line, options: [], range: full) { m, _, _ in
-            if let m = m, let d = m.date { candidates.append((d, m.range)) }
+            guard let m = m, let d = m.date else { return }
+            // "Due Dec 31, 2027" comes back as a *span* — from now until the
+            // 31st — and its `date` is the start, i.e. today. The deadline is
+            // where the span ends; taking the start is how real due dates were
+            // filed as "due today" and fired a nudge within the hour.
+            candidates.append((m.duration > 0 ? d.addingTimeInterval(m.duration) : d, m.range))
         }
 
         // Prefer the date that follows the deadline keyword and sits nearest

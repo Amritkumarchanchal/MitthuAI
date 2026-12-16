@@ -98,10 +98,12 @@ final class ContentCapture {
         // Facts are read from the whole screen, not per chunk: chunking exists
         // for embeddings, and a deadline in one chunk needs the sender that may
         // sit in another.
+        guard !Extractors.noFactApps.contains(snap.appName.lowercased()) else { return }
         Extractors.extractFacts(from: text,
                                 source: "\(snap.appName): \(snap.windowTitle)",
                                 store: store,
-                                windowTitle: snap.windowTitle)
+                                windowTitle: snap.windowTitle,
+                                url: snap.url)
     }
 
     private func isNearDuplicate(_ vec: [Float], app: String) -> Bool {
