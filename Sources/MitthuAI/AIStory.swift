@@ -161,28 +161,80 @@ enum AIStory {
         return (try? JSONSerialization.jsonObject(with: d)) as? [String: Any]
     }
 
-    /// One chat-completions call. Works with any server that speaks the
-    /// OpenAI API at `<base>/chat/completions`.
+    /// Servers (base URL + model) that refused `reasoning_effort`, so we stop
+    /// sending it to them. Kept for this run of the app.
+    private static var noReasoningParam = Set<String>()
+    private static let paramLock = NSLock()
+
+    /// One answer, through any server that speaks the OpenAI API at
+    /// `<base>/chat/completions`.
+    ///
+    /// "Thinking" models (Gemma 4, Qwen 3, DeepSeek R1, o-series…) spend
+    /// tokens reasoning before they answer, and with a small cap they run out
+    /// before writing anything. So we ask them not to think
+    /// (`reasoning_effort: none` — LM Studio and others honour it), and:
+    ///   • a server that rejects the parameter is asked again without it;
+    ///   • a model that thinks anyway and gets cut off gets one retry with
+    ///     room to finish (the only case that costs more).
     static func ask(_ s: Settings, user: String, maxTokens: Int = 300)
         -> (answer: [String: Any]?, usage: Int?, error: String?) {
         var base = s.baseURL.trimmingCharacters(in: .whitespaces)
         while base.hasSuffix("/") { base.removeLast() }
         if base.hasSuffix("/chat/completions") { base = String(base.dropLast("/chat/completions".count)) }
         guard let url = URL(string: base + "/chat/completions") else { return (nil, nil, "That base URL isn't valid.") }
-        var req = URLRequest(url: url, timeoutInterval: 90)
+        let serverKey = base + "|" + s.model
+
+        paramLock.lock(); var sendEffort = !noReasoningParam.contains(serverKey); paramLock.unlock()
+        var budget = maxTokens
+        var used = 0
+        var last = Reply()
+        for _ in 0..<3 {
+            last = once(url: url, s: s, user: user, maxTokens: budget, noThinking: sendEffort)
+            used += last.usage ?? 0
+            if let a = last.answer { return (a, used > 0 ? used : nil, nil) }
+            if last.rejectedEffort && sendEffort {
+                sendEffort = false
+                paramLock.lock(); noReasoningParam.insert(serverKey); paramLock.unlock()
+                continue
+            }
+            if last.cutOffWhileThinking && budget < 1500 {
+                budget = 1500
+                continue
+            }
+            break
+        }
+        if last.error == nil {
+            last.error = last.cutOffWhileThinking
+                ? "The model used all its room thinking and never answered. Pick a model without “thinking”, or turn thinking off for it in LM Studio."
+                : "The model didn't reply in the expected format. Try a larger model."
+        }
+        return (nil, used > 0 ? used : nil, last.error)
+    }
+
+    private struct Reply {
+        var answer: [String: Any]? = nil
+        var usage: Int? = nil
+        var error: String? = nil
+        var rejectedEffort = false
+        var cutOffWhileThinking = false
+    }
+
+    private static func once(url: URL, s: Settings, user: String, maxTokens: Int, noThinking: Bool) -> Reply {
+        var req = URLRequest(url: url, timeoutInterval: 120)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         if let k = s.key, !k.isEmpty { req.setValue("Bearer \(k)", forHTTPHeaderField: "Authorization") }
-        let body: [String: Any] = [
+        var body: [String: Any] = [
             "model": s.model,
             "temperature": 0.3,
             "max_tokens": maxTokens,
             "messages": [["role": "system", "content": system], ["role": "user", "content": user]]
         ]
+        if noThinking { body["reasoning_effort"] = "none" }
         req.httpBody = try? JSONSerialization.data(withJSONObject: body)
 
         let sem = DispatchSemaphore(value: 0)
-        var out: (answer: [String: Any]?, usage: Int?, error: String?) = (nil, nil, nil)
+        var out = Reply()
         URLSession.shared.dataTask(with: req) { data, resp, err in
             defer { sem.signal() }
             if let err = err { out.error = "Couldn't reach \(url.host ?? "the server"): \(err.localizedDescription)"; return }
@@ -193,12 +245,22 @@ enum AIStory {
             }
             if code >= 400 {
                 let msg = ((obj["error"] as? [String: Any])?["message"] as? String) ?? (obj["error"] as? String) ?? "HTTP \(code)"
-                out.error = "The server said: \(msg)"; return
+                out.error = "The server said: \(msg)"
+                // e.g. "Unrecognized request argument: reasoning_effort",
+                // "reasoning_effort is not supported with this model".
+                if noThinking, code == 400 || code == 422, msg.lowercased().contains("reasoning") { out.rejectedEffort = true }
+                return
             }
-            out.usage = (obj["usage"] as? [String: Any])?["total_tokens"] as? Int
-            let content = (((obj["choices"] as? [[String: Any]])?.first?["message"] as? [String: Any])?["content"] as? String) ?? ""
-            if let parsed = extractJSON(content) { out.answer = parsed }
-            else { out.error = "The model didn't reply in the expected format. Try a larger model." }
+            let usage = obj["usage"] as? [String: Any]
+            out.usage = usage?["total_tokens"] as? Int
+            let choice = (obj["choices"] as? [[String: Any]])?.first
+            let msg = choice?["message"] as? [String: Any]
+            let content = msg?["content"] as? String ?? ""
+            if let parsed = extractJSON(content) { out.answer = parsed; return }
+            let thought = ((usage?["completion_tokens_details"] as? [String: Any])?["reasoning_tokens"] as? Int ?? 0) > 0
+                || !((msg?["reasoning_content"] as? String ?? msg?["reasoning"] as? String ?? "").isEmpty)
+                || content.contains("<think>")
+            out.cutOffWhileThinking = (choice?["finish_reason"] as? String) == "length" && thought
         }.resume()
         sem.wait()
         return out
@@ -229,7 +291,7 @@ enum AIStory {
     static func test() -> [String: Any] {
         let s = settings()
         guard !s.baseURL.isEmpty, !s.model.isEmpty else { return ["ok": false, "error": "Fill in the base URL and model first."] }
-        let r = ask(s, user: "Day: test\nTime by kind: Studying 60m\nReply with the JSON.", maxTokens: 120)
+        let r = ask(s, user: "Day: test\nTime by kind: Studying 60m\nReply with the JSON.")
         if r.answer != nil { return ["ok": true, "tokens": r.usage ?? 0] }
         return ["ok": false, "error": r.error ?? "No answer."]
     }
