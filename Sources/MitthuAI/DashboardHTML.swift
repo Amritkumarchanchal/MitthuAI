@@ -122,6 +122,36 @@ enum DashboardHTML {
   .ai-ask { display:flex; justify-content:space-between; align-items:center; gap:12px; }
   .ai-h { font-size:17px; margin:8px 0 10px; }
   .ai-next { margin-top:10px; font-size:13.5px; padding-top:10px; border-top:1px solid var(--line); }
+  .set-sub { display:inline-flex; gap:2px; padding:3px; background:var(--panel); border:1px solid var(--line); border-radius:12px; margin-bottom:14px; }
+  .set-sub button { background:transparent; border:0; color:var(--dim); padding:7px 16px; border-radius:9px; cursor:pointer; font:inherit; font-weight:600; font-size:13.5px; }
+  .set-sub button.active { background:rgba(255,200,90,.13); color:#ffd27a; }
+  .pt-seg { grid-template-columns:repeat(4, 1fr) !important; }
+  .pt-today { display:grid; grid-template-columns:1fr 1fr; gap:18px; background:var(--panel2); border:1px solid var(--line); border-radius:12px; padding:12px 14px; }
+  .pt-bar { display:grid; grid-template-columns:minmax(0,1.3fr) 1fr auto; gap:8px; align-items:center; font-size:12.5px; margin:4px 0; }
+  .pt-bar span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .pt-bar i { display:block; height:6px; border-radius:3px; background:var(--accent2); }
+  .pt-bar b { font-weight:600; font-variant-numeric:tabular-nums; }
+  .pt-dl { display:flex; gap:8px; align-items:center; flex-wrap:wrap; font-size:12.5px; margin:4px 0; }
+  .pt-insight { margin:10px 0 0; font-size:13px; }
+  .pt-seg { display:grid; grid-template-columns:repeat(3, 1fr); gap:8px; }
+  .pt-seg button { background:var(--panel2); border:1px solid var(--line); color:var(--text); border-radius:10px; padding:10px 12px; cursor:pointer; font:inherit; text-align:left; }
+  .pt-seg button small { display:block; color:var(--dim); font-size:12px; margin-top:2px; }
+  .pt-seg button[aria-pressed=true] { border-color:var(--accent2); background:rgba(79,209,165,.10); }
+  .pt-item, .pt-msg { display:flex; gap:6px; align-items:center; flex-wrap:wrap; padding:8px 0; border-bottom:1px solid var(--line); }
+  .pt-msg { display:block; }
+  .pt-mem { display:flex; gap:10px; justify-content:space-between; align-items:flex-start; padding:8px 0; border-bottom:1px solid var(--line); font-size:13px; }
+  .pt-days { display:grid; grid-template-columns:repeat(7, 36px); gap:4px; margin:8px 0; }
+  .pt-day, .pt-chip { background:var(--panel2); border:1px solid var(--line); color:var(--dim); border-radius:8px; padding:5px 0; cursor:pointer; font:inherit; font-size:12.5px; }
+  .pt-chip { border-radius:999px; padding:4px 12px; }
+  .pt-day[aria-pressed=true], .pt-chip.active { background:var(--accent); color:#fff; border-color:transparent; }
+  .pt-day-h { font-size:11px; text-transform:uppercase; letter-spacing:.08em; color:var(--dim); margin:14px 0 4px; }
+  .pt-log { padding:7px 0; border-bottom:1px solid var(--line); }
+  .pt-log-top { display:flex; gap:8px; align-items:center; flex-wrap:wrap; font-size:13px; }
+  .pt-log-sub { margin:3px 0 0 26px; font-size:12.5px; }
+  .pt-tag { font-size:11px; padding:1px 7px; border-radius:999px; background:var(--panel2); color:var(--dim); border:1px solid var(--line); }
+  .pt-important { color:#ffb86b; border-color:#ffb86b55; } .pt-normal { color:var(--accent2); border-color:#4fd1a555; }
+  .pt-pre { white-space:pre-wrap; background:var(--panel2); border:1px solid var(--line); border-radius:8px; padding:8px 10px; font-size:11.5px; max-height:300px; overflow:auto; margin:6px 0; }
+  #sec-pet input[type=time], #sec-pet input[type=number] { width:auto; }
   .rm-how { margin:8px 0 12px; font-size:13px; }
   .rm-how summary { cursor:pointer; color:var(--accent); }
   .rm-how ol { margin:8px 0 0 18px; display:grid; gap:6px; color:var(--dim); }
@@ -494,6 +524,7 @@ enum DashboardHTML {
 </div>
 
 <div id="view-settings" class="hidden">
+  <div class="set-sub"><button id="set-sub-general" onclick="setPane('general')">General</button><button id="set-sub-pet" onclick="setPane('pet')">🦜 Pet</button></div>
   <div class="section">
     <h2>Capture</h2>
     <div class="toggle-row"><div><b>Pause tracking</b><div class="hint">Stops all logging until resumed.</div></div><input type="checkbox" id="set-paused" onchange="saveSettings()"></div>
@@ -579,6 +610,10 @@ enum DashboardHTML {
     <div class="row rm-row"><label class="rm-chk inline"><input type="checkbox" id="rm-rev" onchange="saveReminders()"><span><b>Revision reminders for study videos</b></span></label>
       <span class="hint">after</span><input type="text" id="rm-revdays" style="max-width:140px" onchange="saveReminders()"><span class="hint">days</span></div>
     <p class="hint" id="rm-status" style="margin-top:8px">&nbsp;</p>
+  </div>
+  <div class="section" id="sec-pet">
+    <h2>🦜 Pet — Mitthu</h2>
+    <div id="pet-root"><p class="hint">Loading…</p></div>
   </div>
   <div class="section">
     <h2>Dates</h2>
@@ -668,6 +703,7 @@ function catColor(c, i) { return CAT_COLORS[c] || PALETTE[(i||0) % PALETTE.lengt
 let CATEGORIES = ['Study','Entertainment','Work','Other'];
 
 function show(tab) {
+  if (tab === 'mitthu' || tab === 'pet') { localStorage.setItem('setPane', 'pet'); tab = 'settings'; }
   ['today','story','trends','search','brain','history','rules','settings'].forEach(t => {
     document.getElementById('view-' + t).classList.toggle('hidden', t !== tab);
     document.getElementById('tab-' + t).classList.toggle('active', t === tab);
@@ -679,6 +715,274 @@ function show(tab) {
   if (tab === 'history') loadHistory();
   if (tab === 'rules') loadRules();
   if (tab === 'settings') loadSettings();
+  if (tab === 'settings') { loadPet(); setPane(localStorage.getItem('setPane') || 'general'); }
+}
+
+// Settings has two panes: General (everything else) and Pet. The choice is remembered.
+function setPane(p) {
+  localStorage.setItem('setPane', p);
+  document.querySelectorAll('#view-settings > .section').forEach(sec => sec.classList.toggle('hidden', (sec.id === 'sec-pet') !== (p === 'pet')));
+  document.getElementById('set-sub-general').classList.toggle('active', p !== 'pet');
+  document.getElementById('set-sub-pet').classList.toggle('active', p === 'pet');
+}
+
+// ---- Settings → Pet (Mitthu) --------------------------------------------
+// Ported from the StudyWell buddy settings; laid out like the other
+// sections here and saved as you change things.
+let ptData = null, ptDraft = null, ptTimer = null;
+const mtEsc = v => String(v ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+async function loadPet() {
+  try { ptData = await api('/api/mitthu'); } catch (e) { document.getElementById('pet-root').innerHTML = '<p class="hint">Could not load.</p>'; return; }
+  ptDraft = JSON.parse(JSON.stringify(ptData.settings));
+  ptRender();
+}
+const ptTog = (k, title, hint, obj, attrs) => '<div class="toggle-row"><div><b>' + title + '</b>' + (hint ? '<div class="hint">' + hint + '</div>' : '') +
+  '</div><input type="checkbox" data-k="' + k + '"' + ((obj || ptDraft)[k] ? ' checked' : '') + ' ' + (attrs || '') + '></div>';
+const ptIn = (k, label, obj, type, attrs) => '<label>' + label + '<input type="' + (type || 'text') + '" data-k="' + k + '" value="' + mtEsc((obj || ptDraft)[k]) + '" ' + (attrs || '') + '></label>';
+const ptSel = (k, label, opts, obj) => '<label>' + label + '<select data-k="' + k + '">' + Object.entries(opts).map(([v, t]) =>
+  '<option value="' + mtEsc(v) + '"' + (String((obj || ptDraft)[k]) === String(v) ? ' selected' : '') + '>' + mtEsc(t) + '</option>').join('') + '</select></label>';
+function ptWhen(ts) { return ts ? new Date(ts * 1000).toLocaleString([], {weekday:'short', day:'numeric', month:'short', hour:'numeric', minute:'2-digit'}) : ''; }
+function ptRender() {
+  const d = ptDraft, D = ptData, st = D.status, name = mtEsc(d.petName);
+  const pets = Object.fromEntries(D.pets.map(p => [p, p + (p === '🦜' ? ' parrot' : '')]));
+  const aud = {study:'Study', work:'Work', any:'Always'};
+  const questions = d.questions.map((q, i) => '<div class="pt-item" data-q="' + i + '">' +
+    '<label class="rm-chk inline"><input type="checkbox" data-k="enabled"' + (q.enabled ? ' checked' : '') + '></label>' +
+    '<input type="text" data-k="text" value="' + mtEsc(q.text) + '" maxlength="160" style="flex:1;min-width:220px">' +
+    '<select data-k="audience">' + Object.entries(aud).map(([v, t]) => '<option value="' + v + '"' + (q.audience === v ? ' selected' : '') + '>' + t + '</option>').join('') + '</select>' +
+    '<span class="hint">every</span><input type="number" data-k="every" value="' + q.every + '" min="1" max="60" style="width:58px"><span class="hint">days,</span>' +
+    '<input type="time" data-k="from" value="' + q.from + '"><span class="hint">–</span><input type="time" data-k="until" value="' + q.until + '">' +
+    '<button class="btn ghost small" data-do="question" data-id="' + q.id + '">Ask now</button></div>').join('');
+  const memory = (D.memory || []).map(m => {
+    let saved = m.kind === 'note' ? 'note' : (m.kind.endsWith('_plan') ? (m.kind === 'work_plan' ? 'work time ' : 'study time ') + ptWhen(m.start_ts) + ' – ' + new Date(m.end_ts * 1000).toLocaleTimeString([], {hour:'numeric', minute:'2-digit'})
+      : 'Brain: ' + m.kind + (m.due_ts ? ', due ' + ptWhen(m.due_ts) : '') + (m.fact_status && m.fact_status !== 'open' ? ' (' + m.fact_status + ')' : ''));
+    return '<div class="pt-mem"><div><span class="hint">' + ptWhen(m.ts) + '</span> · ' + mtEsc(m.question || '') + '<br><b>“' + mtEsc(m.answer || m.title) + '”</b>' +
+      '<div class="hint">→ ' + mtEsc(m.title) + ' · ' + mtEsc(saved) + '</div></div><button class="btn ghost small" data-do="forget" data-id="' + m.id + '">Forget</button></div>';
+  }).join('');
+  const msgs = d.messages.map((m, i) => {
+    const info = D.info[m.id] || {title: m.id, rule: ''}, pv = D.previews[m.id] || {};
+    const n = m.id !== 'morning' && m.id !== 'evening';
+    return '<div class="pt-msg" data-i="' + i + '"><div class="row" style="gap:8px;align-items:center;flex-wrap:wrap">' +
+      '<label class="rm-chk inline"><input type="checkbox" data-k="enabled"' + (m.enabled ? ' checked' : '') + '><span><b>' + mtEsc(info.title) + '</b></span></label>' +
+      '<span class="hint">' + mtEsc(info.rule) + '</span><span style="flex:1"></span>' +
+      '<input type="time" data-k="start" value="' + m.start + '"><span class="hint">–</span><input type="time" data-k="end" value="' + m.end + '">' +
+      (n ? '<span class="hint">N</span><input type="number" data-k="threshold" value="' + m.threshold + '" min="1" max="600" style="width:62px">' : '') +
+      '<button class="btn ghost small" data-do="test" data-id="' + m.id + '">Try</button></div>' +
+      '<input type="text" data-k="text" value="' + mtEsc(m.text) + '" maxlength="200" style="width:100%;margin-top:6px">' +
+      '<div class="hint" style="margin-top:4px">Now: ' + mtEsc(pv.text || '') + ' <i>(' + mtEsc(pv.reason || '') + ')</i></div></div>';
+  }).join('');
+  const days = ['M','T','W','T','F','S','S'].map((x, i) => '<button class="pt-day" data-day="' + (i+1) + '" aria-pressed="' + d.weekdays.includes(i+1) + '">' + x + '</button>').join('');
+  const pick = D.smartPick || {};
+  document.getElementById('pet-root').innerHTML =
+    '<p class="hint" style="margin-bottom:6px">A small parrot on your desktop that knows your day from MitthuAI — deadlines in Brain, revisions, study and work time. It asks a few questions, holds you to your plans, and with AI on, decides what’s worth telling you. ' +
+      'Now: <b>' + (st.onDesktop ? 'on your desktop' : 'hidden') + '</b> · ' + mtEsc(st.blocked) + ' · ' + st.sentToday + ' said today.</p>' +
+    ptTog('visible', 'Keep ' + name + ' on the desktop', 'Still by default. Drag it anywhere — it stays there. Also in the menu bar popover.') +
+    '<div class="row" style="gap:8px;flex-wrap:wrap;margin:4px 0 10px"><button class="btn ghost small" data-do="test">Say hello</button>' +
+      (st.paused ? '<button class="btn ghost small" data-do="resume">Resume</button>' : '<button class="btn ghost small" data-do="snooze">Snooze ' + d.snooze + ' min</button><button class="btn ghost small" data-do="mute">Mute today</button>') +
+      '<button class="btn ghost small" data-do="home">Put back in its corner</button></div>' +
+
+    '<div class="k" style="margin:14px 0 6px">What matters most</div>' +
+    '<div class="pt-seg">' + [['auto','🤖 Auto','from your time' + (d.priority === 'auto' && D.today ? ' — now ' + D.today.priority : '')],['study','📚 Study','exams, revisions, courses'],['work','💼 Work','tasks, meetings, deliverables'],['both','⚖️ Both','study and work count']].map(([k, t, h]) =>
+      '<button data-prio="' + k + '" aria-pressed="' + (d.priority === k) + '"><b>' + t + '</b><small>' + h + '</small></button>').join('') + '</div>' +
+    '<p class="hint" style="margin-top:6px">Shapes the messages, the chart, which focus counts, and what the AI treats as important. Auto looks at the last two weeks: mostly study → Study, mostly work or coding → Work, otherwise Both.</p>' +
+
+    ptToday(D.today, name) +
+    '<div class="k" style="margin:16px 0 6px">Look</div>' +
+    '<div class="ai-grid">' + ptIn('petName', 'Its name', d, 'text', 'maxlength="24"') + ptIn('name', 'It calls you', d, 'text', 'maxlength="24"') + ptSel('pet', 'Pet', pets) +
+      ptSel('position', 'Corner', {'bottom-right':'Bottom right','bottom-left':'Bottom left','top-right':'Top right','top-left':'Top left'}) +
+      ptSel('size', 'Size', {1:'Small',2:'Medium',3:'Large'}) + ptSel('surface', 'Bubble', {glass:'Liquid Glass',frost:'Frosted',solid:'Solid'}) + '</div>' +
+    ptTog('motion', 'Animate', 'Walks, plays, naps and breathes. Off = a still pet.') +
+    ptTog('tracking', 'Eyes follow the pointer', 'Needs Animate.') +
+    ptTog('reactionMotion', 'A short cheer when it speaks', 'Even when still.') +
+    ptTog('clickSummary', 'Click for today', 'Study or work time, best focus, plans, what’s due, what to revise — and ＋ Tell me.') +
+    '<div class="ai-grid">' + ptSel('clickStyle', 'Text', {terminal:'Hacker typing', instant:'Instant'}) + ptSel('clickSpeed', 'Typing speed', {fast:'Fast', normal:'Normal', slow:'Slow'}) +
+      ptIn('seconds', 'Messages stay (sec)', d, 'number', 'min="5" max="60"') + '</div>' +
+
+    '<div class="k" style="margin:16px 0 6px">Check-ins</div>' +
+    ptTog('followUps', 'Follow up on my deadlines', 'A few days before something is due — and once just after, if it’s still open — ' + name + ' asks: <i>Hey, just a follow-up — did you do this? You opened it in Gmail on 16 Dec.</i> <b>Done ✓</b> marks it done in Brain, <b>Not yet</b>, <b>Not for me</b> removes it, <b>See it</b> opens the mail or page, and <b>New date</b>: Tomorrow · In 3 days · Next week (any other date in Brain). No typing needed. Once a day per item; not held by the gap, only by pause, active hours and you being away.') +
+    '<div class="row rm-row"><label class="hint">Start</label><select data-k="followUpDays">' + [1,2,3,5,7].map(n => '<option value="' + n + '"' + (d.followUpDays === n ? ' selected' : '') + '>' + n + ' day' + (n > 1 ? 's' : '') + '</option>').join('') + '</select><span class="hint">before it’s due · at most</span>' +
+      '<select data-k="followUpsPerDay">' + [1,2,3,5].map(n => '<option' + (d.followUpsPerDay === n ? ' selected' : '') + '>' + n + '</option>').join('') + '</select><span class="hint">a day</span>' +
+      '<button class="btn ghost small" data-do="followup">Try one now</button></div>' +
+    ptTog('rewatchNudges', 'Tell me when I miss a rewatch', 'If a lecture’s revision step was reminded a day ago and not done: <i>You missed your 2nd rewatch of …</i> — <b>Rewatch</b> opens it, <b>Done ✓</b>, or <b>Skip</b> this step.') +
+    ptTog('askVideos', 'Ask me about videos', 'A video you watched for 5+ minutes that no rule has settled: <i>Was it study, work or fun?</i> One click. <b>Study</b> keeps (or adds) rewatch reminders; <b>Work</b> and <b>Fun</b> cancel them. It also re-tags that video’s time on the Story page and remembers the title. Up to 3 a day. You can still tag any row by hand on the dashboard.') +
+    ptTog('askUnsure', 'Ask me only when unsure', 'Exam dates and work deadlines come in by themselves from what you read. When ' + name + ' isn’t sure — a date that reads two ways, or one the AI flags — it asks once: <i>Yes, right</i> · <i>Not mine</i> · <i>See it</i> · or a new date.') +
+    ptTog('askQuestions', 'My own check-in questions', 'Off by default. Turn on to have ' + name + ' ask the questions below (next exam, today’s plan…). Exams, deadlines and tasks you tell it go to Brain with the usual reminders; study and work times become plans it holds you to.') +
+    '<div class="row rm-row"><label class="hint">At most</label>' + '<select data-k="questionsPerDay">' + [1,2,3,4].map(n => '<option' + (d.questionsPerDay === n ? ' selected' : '') + '>' + n + '</option>').join('') + '</select><span class="hint">a day</span>' +
+      '<button class="btn ghost small" data-do="question">Ask one now</button></div>' +
+    '<details class="rm-how"><summary>Questions (' + d.questions.length + ')</summary>' + questions + '</details>' +
+    ptTog('planNudges', 'Hold me to my plans', 'At the start of a study or work time, if you drift to videos or chat for 10 of 15 minutes, and a short recap at the end. These come like reminders — the gap and daily limit don’t hold them.') +
+    '<details class="rm-how"' + ((D.memory || []).length ? '' : '') + '><summary>What ' + name + ' knows (' + (D.memory || []).length + ')</summary>' +
+      (memory || '<p class="hint">Nothing yet — answer a question, or click ' + name + ' → ＋ Tell me.</p>') + '</details>' +
+
+    '<div class="k" style="margin:16px 0 6px">Messages</div>' +
+    ptTog('talk', name + ' speaks up', 'Its own messages about your day, below.') +
+    ptTog('handlesReminders', 'Reminders from Brain come from ' + name, 'Instead of notification banners; banners come back whenever it’s hidden. Reminders always come on time — no gap, limit or active hours; only quiet hours in Deadlines & reminders.') +
+    '<details class="rm-how"><summary>Messages (' + d.messages.length + ')</summary><p class="hint">Fields: ' + D.tokens.split(' ').map(t => '<code>{' + t + '}</code>').join(' ') + '</p>' + msgs + '</details>' +
+    '<details class="rm-how"><summary>When ' + name + ' may speak on its own</summary>' +
+      '<div class="pt-days">' + days + '</div>' +
+      '<div class="ai-grid">' + ptIn('start', 'From', d, 'time') + ptIn('end', 'Until', d, 'time') + ptIn('gap', 'Gap between (min)', d, 'number', 'min="5" max="360"') +
+        ptIn('limit', 'Per day (0 = no limit)', d, 'number', 'min="0" max="30"') + ptIn('snooze', 'Snooze (min)', d, 'number', 'min="5" max="240"') + ptIn('idleMinutes', 'Away after (min)', d, 'number', 'min="1" max="120"') + '</div>' +
+      ptTog('idle', 'Wait while I’m away', '') + '</details>' +
+
+    '<div class="k" style="margin:16px 0 6px">Smart notifications (AI)</div>' +
+    '<p class="hint" style="margin-bottom:6px">How data goes to the AI: a short <b>summary</b> of your day (totals, plans, deadline titles — never screen text, never chat names) to the model you pick below, at most every few hours and only when something changed; and, if you allow it, the <b>new lines</b> captured since the last read that look like they carry a date — best on a local model, where nothing leaves this Mac. Every exchange, word for word, is in the Log.</p>' +
+    ptTog('smart', 'Use AI', 'Decides what’s worth saying, which deadlines are real, and reads your answers.') +
+    '<div class="ai-grid">' + ptSel('smartProvider', 'Summaries & answers go to', {claude:'Claude — my subscription', ai:'My AI insights model' + (D.aiModel ? ' (' + D.aiModel + ')' : '')}) +
+      ptSel('claudeModel', 'Claude model', {haiku:'Haiku — light on usage', sonnet:'Sonnet', opus:'Opus'}) +
+      ptSel('smartEvery', 'Check at most every', {30:'30 min',60:'1 hour',120:'2 hours',180:'3 hours',240:'4 hours',360:'6 hours'}) + '</div>' +
+    ptTog('smartReminders', 'Read each reminder first', 'It rewords it, marks the important ones, and says why.') +
+    ptTog('smartSkipNoise', 'Hold back reminders it calls noise', 'They stay in the Log with “It matters” to undo.') +
+    ptTog('scanText', 'Find deadlines in what I read', 'Every so often, only the lines captured since the last read, only from the places switched on in Deadlines & reminders, only lines with a date or deadline word (40 at most). What it finds goes to Brain like any other deadline.') +
+    '<div class="ai-grid">' + ptSel('scanProvider', 'Screen text goes to', {ai:'My AI insights model — local stays on this Mac (recommended)', claude:'Claude — leaves this Mac'}) +
+      ptSel('scanEvery', 'Read every', {30:'30 min',60:'1 hour',120:'2 hours',240:'4 hours'}) + '</div>' +
+    '<p class="hint" id="pt-claude" style="margin:6px 0">Checking Claude Code…</p>' +
+    (pick.at ? '<p class="hint">Last check: ' + (pick.say ? '“' + mtEsc(pick.say) + '”' : 'nothing worth saying') + (pick.why ? ' — ' + mtEsc(pick.why) : '') + '</p>' : '') +
+    '<div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn ghost small" data-do="smart">Ask now</button><button class="btn ghost small" data-do="scan">Read new text now</button><span class="hint" id="pt-smart-out"></span></div>' +
+
+    '<details class="rm-how" id="pt-logbox" style="margin-top:14px"><summary><b>Log</b> — every message, question and AI exchange, by date</summary><div id="pet-log"><p class="hint">Loading…</p></div></details>' +
+    '<p class="hint" id="pt-status" style="margin-top:8px">&nbsp;</p>';
+  document.getElementById('pt-logbox').addEventListener('toggle', e => { if (e.target.open) ptLoadLog(); });
+  ptSync();
+  ptClaude();
+}
+function ptToday(t, name) {
+  if (!t) return '';
+  const max = Math.max(1, ...(t.bars || []).map(b => b.secs));
+  const bars = (t.bars || []).map(b => '<div class="pt-bar"><span>' + mtEsc(b.label) + '</span><i style="width:' + Math.max(3, Math.round(b.secs / max * 100)) + '%"></i><b>' + mtEsc(b.dur) + '</b></div>').join('');
+  const st = x => x === 'on track' ? '<span class="pt-tag pt-normal">on track</span>' : (x === 'behind' || x === 'at risk') ? '<span class="pt-tag pt-important">' + mtEsc(x) + '</span>' : '';
+  const dls = (t.deadlines || []).map(x => '<div class="pt-dl"><span>' + mtEsc(x.title) + '</span><span class="hint">' + mtEsc(x.left) + (x.spentSecs >= 60 ? ' · ' + mtEsc(x.spent) + ' on it today' : '') + '</span>' + st(x.status) + (x.note ? '<span class="hint">' + mtEsc(x.note) + '</span>' : '') + '</div>').join('');
+  const plans = (t.plans || []).map(p => '<div class="pt-dl"><span>' + (p.kind === 'work_plan' ? '💼 ' : '🗓 ') + mtEsc(p.title) + '</span><span class="hint">' + mtEsc(p.range) + '</span></div>').join('');
+  return '<div class="k" style="margin:16px 0 6px">Today, as ' + name + ' sees it</div><div class="pt-today">' +
+    '<div><div class="hint" style="margin-bottom:4px">' + mtEsc(t.barsTitle.toLowerCase().replace(/^./, c => c.toUpperCase())) + ' · ' + mtEsc(t.progress) + '</div>' + (bars || '<p class="hint">Nothing yet today.</p>') + '</div>' +
+    '<div>' + (dls ? '<div class="hint" style="margin-bottom:4px">Deadlines this week</div>' + dls : '<p class="hint">No deadlines this week.</p>') +
+      (plans ? '<div class="hint" style="margin:8px 0 4px">Plans</div>' + plans : '') + '</div></div>' +
+    (t.insight ? '<p class="pt-insight">✨ <b>' + (t.priority === 'work' ? 'Suggestion' : 'Connecting the dots') + ':</b> ' + mtEsc(t.insight) + '</p>' : '<p class="hint">With AI on, ' + name + ' adds ' + (t.priority === 'work' ? 'a suggestion for what to do next' : 'a line connecting what you studied this week') + ', and says if each deadline is on track.</p>');
+}
+function ptSync() {
+  const root = document.getElementById('pet-root'), d = ptDraft;
+  const q = k => root.querySelector('[data-k="' + k + '"]:not(.pt-item [data-k]):not(.pt-msg [data-k])');
+  const dis = (k, v) => { const el = q(k); if (el) el.disabled = v; };
+  dis('tracking', !d.motion);
+  dis('clickStyle', !d.clickSummary); dis('clickSpeed', !d.clickSummary || d.clickStyle !== 'terminal');
+  ['smartProvider','smartEvery','smartReminders','scanText','scanProvider','scanEvery'].forEach(k => dis(k, !d.smart));
+  dis('claudeModel', !d.smart || (d.smartProvider !== 'claude' && d.scanProvider !== 'claude'));
+  dis('smartSkipNoise', !d.smart || !d.smartReminders);
+  dis('scanProvider', !d.smart || !d.scanText); dis('scanEvery', !d.smart || !d.scanText);
+  dis('questionsPerDay', !d.askQuestions && !d.askUnsure);
+  dis('followUpDays', !d.followUps); dis('followUpsPerDay', !d.followUps && !d.rewatchNudges);
+}
+async function ptClaude() {
+  const box = document.getElementById('pt-claude'); if (!box) return;
+  const uses = ptDraft.smartProvider === 'claude' || (ptDraft.scanText && ptDraft.scanProvider === 'claude');
+  const ai = ptData.aiReady ? 'AI insights model: ' + mtEsc(ptData.aiModel) + ' ✓' : 'AI insights model: not set up (Settings → AI insights).';
+  if (!uses) { box.innerHTML = ai; return; }
+  try {
+    const c = await api('/api/mitthu/claude');
+    box.innerHTML = (c.loggedIn ? '✓ ' : '✗ ') + mtEsc(c.hint) + (!c.loggedIn && c.found ? ' In Terminal: <code>claude</code> → <code>/login</code>.' : '') + '<br>' + ai;
+  } catch (e) { box.textContent = 'Could not check Claude Code.'; }
+}
+function ptSave(now) {
+  clearTimeout(ptTimer);
+  const st = document.getElementById('pt-status'); if (st) st.textContent = 'Saving…';
+  ptTimer = setTimeout(async () => {
+    try {
+      await api('/api/mitthu', {method:'POST', body: JSON.stringify({action:'save', settings: ptDraft})});
+      if (st) st.textContent = 'Saved ✓';
+    } catch (e) { if (st) st.textContent = 'Error: ' + e.message; }
+  }, now ? 0 : 500);
+}
+function ptChange(e) {
+  const t = e.target; if (!t.closest || !t.closest('#pet-root') || !t.dataset.k) return;
+  const qi = t.closest('.pt-item'), mi = t.closest('.pt-msg');
+  const obj = qi ? ptDraft.questions[+qi.dataset.q] : mi ? ptDraft.messages[+mi.dataset.i] : ptDraft;
+  let v = t.type === 'checkbox' ? t.checked : t.type === 'number' ? (parseInt(t.value, 10) || 0) : t.value;
+  if (['size','smartEvery','scanEvery','questionsPerDay','followUpDays','followUpsPerDay'].includes(t.dataset.k)) v = parseInt(v, 10);
+  obj[t.dataset.k] = v;
+  ptSync();
+  if (['smartProvider','scanProvider','scanText'].includes(t.dataset.k)) ptClaude();
+  ptSave(t.type === 'checkbox' || t.tagName === 'SELECT');
+}
+document.addEventListener('change', ptChange);
+document.addEventListener('input', e => { if (e.target.type === 'text' || e.target.type === 'number') ptChange(e); });
+document.addEventListener('click', async e => {
+  const b = e.target.closest && e.target.closest('#pet-root button'); if (!b) return;
+  const out = document.getElementById('pt-status');
+  if (b.dataset.prio) {
+    ptDraft.priority = b.dataset.prio; ptDraft.askedPriority = true;
+    document.querySelectorAll('#pet-root [data-prio]').forEach(x => x.setAttribute('aria-pressed', x.dataset.prio === ptDraft.priority));
+    ptSave(true); return;
+  }
+  if (b.dataset.day) {
+    const n = +b.dataset.day, w = ptDraft.weekdays;
+    ptDraft.weekdays = w.includes(n) ? w.filter(x => x !== n) : [...w, n].sort();
+    b.setAttribute('aria-pressed', ptDraft.weekdays.includes(n)); ptSave(true); return;
+  }
+  const act = b.dataset.do; if (!act) return;
+  try {
+    if (act === 'test') {
+      const r = await api('/api/mitthu', {method:'POST', body: JSON.stringify({action:'test', id: b.dataset.id || null})});
+      out.textContent = r.onDesktop ? 'Look at ' + ptDraft.petName + '.' : 'Turn on “Keep on the desktop” to see it.';
+    } else if (act === 'followup') {
+      const r = await api('/api/mitthu', {method:'POST', body: JSON.stringify({action:'followup'})});
+      out.textContent = r.ok ? ptDraft.petName + ' is following up on your nearest deadline — look at the desktop.' : r.error;
+    } else if (act === 'question') {
+      await api('/api/mitthu', {method:'POST', body: JSON.stringify({action:'question', id: b.dataset.id || null})});
+      out.textContent = ptDraft.petName + ' is asking on the desktop — click the box to answer.';
+    } else if (act === 'forget') {
+      await api('/api/mitthu', {method:'POST', body: JSON.stringify({action:'forget', id: +b.dataset.id})});
+      b.closest('.pt-mem').remove();
+    } else if (act === 'smart' || act === 'scan') {
+      const o = document.getElementById('pt-smart-out'); o.textContent = act === 'scan' ? 'Reading…' : 'Asking…'; b.disabled = true;
+      const r = await api('/api/mitthu', {method:'POST', body: JSON.stringify({action: act})});
+      if (act === 'scan') o.textContent = r.error ? '✗ ' + r.error : (r.sent ? 'Read ' + r.sent + ' new lines — ' + (r.added.length ? 'saved to Brain: ' + r.added.join('; ') : 'nothing that looked real.') : 'No new lines with a date since the last read.');
+      else o.textContent = r.ok ? (r.said ? 'Said: “' + r.said + '”' : 'Nothing worth saying right now.') : '✗ ' + r.error;
+      b.disabled = false;
+      if (document.getElementById('pt-logbox').open) ptLoadLog();
+    } else {
+      await api('/api/mitthu', {method:'POST', body: JSON.stringify({action: act})});
+      await loadPet();
+    }
+  } catch (err) { out.textContent = 'Error: ' + err.message; b.disabled = false; }
+});
+let ptLogKind = '';
+const ptKinds = {said:['💬','Said'], smart:['✨','AI check'], review:['🧠','AI read a reminder'], held:['🤫','Held back'], reminder:['⏰','Reminder'],
+  choice:['✅','Choice'], question:['❓','Asked'], answer:['📝','You answered'], plan:['🗓','Plan'], scan:['🔎','AI read new text']};
+async function ptLoadLog() {
+  const box = document.getElementById('pet-log');
+  let r; try { r = await api('/api/mitthu/log?limit=200' + (ptLogKind ? '&kind=' + ptLogKind : '')); } catch (e) { box.innerHTML = '<p class="hint">Could not load the log.</p>'; return; }
+  const chips = [['', 'Everything'], ['ai', 'AI only'], ['reminders', 'Reminders'], ['said', 'Messages & answers']].map(([k, t]) =>
+    '<button class="pt-chip' + (ptLogKind === k ? ' active' : '') + '" onclick="ptLogKind=\'' + k + '\';ptLoadLog()">' + t + '</button>').join('');
+  const day = ts => { const d = new Date(ts * 1000); return d.toDateString() === new Date().toDateString() ? 'Today' : d.toLocaleDateString(undefined, {weekday:'long', day:'numeric', month:'short'}); };
+  let last = '';
+  const rows = r.rows.map(x => {
+    const k = ptKinds[x.kind] || ['•', x.kind];
+    let dec = null; try { dec = x.decision ? JSON.parse(x.decision) : null; } catch (e) {}
+    const head = day(x.ts) !== last ? '<div class="pt-day-h">' + (last = day(x.ts)) + '</div>' : '';
+    const tags = [];
+    if (dec && dec.verdict) tags.push('<span class="pt-tag pt-' + mtEsc(dec.verdict) + '">' + mtEsc(dec.verdict) + '</span>');
+    if (dec && dec.urgency && dec.urgency !== 'none') tags.push('<span class="pt-tag pt-' + (dec.urgency === 'high' ? 'important' : 'normal') + '">' + mtEsc(dec.urgency) + '</span>');
+    if (x.provider) tags.push('<span class="pt-tag">' + mtEsc(x.provider) + (x.ms ? ' · ' + (x.ms / 1000).toFixed(1) + 's' : '') + '</span>');
+    return head + '<div class="pt-log"><div class="pt-log-top"><span>' + k[0] + '</span><span class="hint">' + hm(x.ts) + '</span><b>' + mtEsc(x.title || k[1]) + '</b>' + tags.join('') + '</div>' +
+      (x.said ? '<div class="pt-log-sub">“' + mtEsc(x.said) + '”</div>' : '') +
+      (x.kind === 'answer' && x.input && !x.provider ? '<div class="pt-log-sub hint">You wrote: ' + mtEsc(x.input) + '</div>' : '') +
+      (dec && dec.why ? '<div class="pt-log-sub hint">Why: ' + mtEsc(dec.why) + '</div>' : '') +
+      (dec && dec.skipped && dec.skipped.length ? '<div class="pt-log-sub hint">Skipped: ' + dec.skipped.map(mtEsc).join('; ') + '</div>' : '') +
+      (x.error ? '<div class="pt-log-sub" style="color:#ff7b7b">✗ ' + mtEsc(x.error) + '</div>' : '') +
+      (x.kind === 'held' && x.fact_id ? '<div class="pt-log-sub"><button class="btn ghost small" onclick="ptUnnoise(' + x.fact_id + ', this)">It matters — remind me next time</button></div>' : '') +
+      (x.provider && (x.input || x.output) ? '<details class="pt-log-sub"><summary class="hint" style="cursor:pointer">What was sent and what came back</summary>' +
+        (x.input ? '<pre class="pt-pre">' + mtEsc(x.input) + '</pre>' : '') + (x.output ? '<pre class="pt-pre">' + mtEsc(x.output) + '</pre>' : '') + '</details>' : '') + '</div>';
+  }).join('');
+  box.innerHTML = '<div class="row" style="gap:6px;flex-wrap:wrap;align-items:center;margin:8px 0">' + chips +
+    '<span style="flex:1"></span><button class="btn ghost small" onclick="ptLoadLog()">Refresh</button><button class="btn ghost small" onclick="ptClearLog()">Clear</button></div>' +
+    '<p class="hint">Kept 90 days, on this Mac only.</p>' + (rows || '<p class="hint">Nothing yet.</p>');
+}
+async function ptUnnoise(id, btn) {
+  await api('/api/mitthu', {method:'POST', body: JSON.stringify({action:'unnoise', fact_id: id})});
+  btn.textContent = 'OK — it will be shown next time'; btn.disabled = true;
+}
+async function ptClearLog() {
+  if (!confirm('Delete the whole Mitthu log? This can’t be undone.')) return;
+  await api('/api/mitthu', {method:'POST', body: JSON.stringify({action:'clear_log'})}); ptLoadLog();
 }
 
 // ---- Story: day, week and month ----------------------------------------
@@ -1783,7 +2087,7 @@ function updateDot(paused) {
 }
 
 // A reminder click opens "/#brain" — land on that tab.
-if (['story','brain','history','search','trends','rules','settings'].includes(location.hash.slice(1))) show(location.hash.slice(1));
+if (['story','brain','history','search','trends','rules','mitthu','pet','settings'].includes(location.hash.slice(1))) show(location.hash.slice(1));
 else loadToday();
 api('/api/rules').then(r => { if (r.categories && r.categories.length) CATEGORIES = r.categories; }).catch(()=>{});
 api('/api/status').then(s => {

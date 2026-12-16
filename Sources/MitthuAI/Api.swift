@@ -91,6 +91,90 @@ final class Api {
             let period = req.query["period"] ?? "day"
             return ("200 OK", ct, Api.json(AIStory.cached(store: store, period: period, date: date)), [:])
 
+        case ("GET", "/api/mitthu"):
+            let b = MitthuBrain.shared
+            let snap = b.snapshot()
+            func dict<T: Encodable>(_ v: T) -> Any {
+                (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(v))) ?? [:]
+            }
+            let info = MitthuSettings.messageInfo.mapValues { ["title": $0.title, "rule": $0.rule] }
+            return ("200 OK", ct, Api.json([
+                "settings": dict(b.settings), "defaults": dict(MitthuSettings()),
+                "pets": mitthuPets, "info": info, "tokens": MitthuSettings.tokens,
+                "previews": b.previews(snap),
+                "status": ["onDesktop": Mitthu.shared.isOnDesktop, "blocked": b.blocked() ?? "Ready",
+                           "paused": b.paused, "sentToday": b.sentToday,
+                           "deadlines": snap.deadlines.count, "revisions": snap.revisions.count],
+                "smartPick": b.smartPick, "held": b.heldToday, "provider": b.providerName,
+                "scanProvider": b.providerName(b.settings.scanProvider), "memory": b.memoryRows(), "today": b.todayView(),
+                "aiReady": AIStory.isReady, "aiModel": Config.shared.aiModel,
+            ]), [:])
+
+        case ("GET", "/api/mitthu/log"):
+            let rows = MitthuBrain.shared.logRows(kind: req.query["kind"], limit: Int(req.query["limit"] ?? "") ?? 150)
+            return ("200 OK", ct, Api.json(["rows": rows, "provider": MitthuBrain.shared.providerName]), [:])
+
+        case ("GET", "/api/mitthu/claude"):
+            return ("200 OK", ct, Api.json(ClaudeCode.status(path: MitthuBrain.shared.settings.claudePath)), [:])
+
+        case ("POST", "/api/mitthu"):
+            let body = parseBody(req)
+            let b = MitthuBrain.shared
+            switch body["action"] as? String ?? "" {
+            case "save":
+                guard let raw = body["settings"],
+                      let data = try? JSONSerialization.data(withJSONObject: raw),
+                      let str = String(data: data, encoding: .utf8) else {
+                    return ("400 Bad Request", ct, Api.json(["error": "settings missing"]), [:])
+                }
+                let before = b.settings
+                b.save(MitthuSettings.load(str))
+                let moved = before.position != b.settings.position
+                DispatchQueue.main.async { if moved { Mitthu.shared.resetPlace() } else { Mitthu.shared.apply() } }
+                return ("200 OK", ct, Api.json(["ok": true]), [:])
+            case "test":
+                let note = b.sample(body["id"] as? String)
+                DispatchQueue.main.async { Mitthu.shared.say(note) }
+                return ("200 OK", ct, Api.json(["ok": true, "text": note.text, "onDesktop": Mitthu.shared.isOnDesktop]), [:])
+            case "snooze": b.snooze()
+            case "mute": b.muteToday()
+            case "resume": b.resume()
+            case "clear_log": b.clearLog()
+            case "unnoise":
+                if let id = (body["fact_id"] as? Int).map(Int64.init) ?? (body["fact_id"] as? Double).map({ Int64($0) }) { b.unNoise(id) }
+            case "ask_priority":
+                var c = b.settings; c.askedPriority = false; b.save(c)
+                DispatchQueue.main.async { Mitthu.shared.askPriorityIfNeeded() }
+            case "followup":
+                let id = (body["id"] as? Int).map(Int64.init)
+                var ok = false
+                DispatchQueue.main.sync { ok = Mitthu.shared.followUp(id) }
+                return ("200 OK", ct, Api.json(["ok": ok, "error": ok ? "" : "No open deadline to follow up on."]), [:])
+            case "question":
+                let id = body["id"] as? String
+                DispatchQueue.main.async { Mitthu.shared.ask(id) }
+            case "forget":
+                if let id = (body["id"] as? Int).map(Int64.init) ?? (body["id"] as? Double).map({ Int64($0) }) { b.forget(id) }
+            case "scan":
+                let r = b.runScan()
+                if let n = r.note { DispatchQueue.main.async { Mitthu.shared.say(n) } }
+                return ("200 OK", ct, Api.json(["ok": r.error == nil, "error": r.error ?? "", "sent": r.sent, "added": r.added]), [:])
+            case "home":
+                DispatchQueue.main.async { Mitthu.shared.resetPlace() }
+            case "smart":
+                // "Ask now": one smart check regardless of schedule.
+                let snap = b.snapshot()
+                let digest = b.digest(snap)
+                let (note, r) = b.runSmart(digest: digest, sum: "manual-\(Date().timeIntervalSince1970)", snapshot: snap, manual: true)
+                guard r.answer != nil else { return ("200 OK", ct, Api.json(["ok": false, "error": r.error ?? "No answer."]), [:]) }
+                if let n = note { DispatchQueue.main.async { Mitthu.shared.say(n) } }
+                return ("200 OK", ct, Api.json(["ok": true, "said": note?.text ?? "",
+                                                "quiet": note == nil, "pick": b.smartPick, "digest": digest]), [:])
+            default:
+                return ("400 Bad Request", ct, Api.json(["error": "unknown action"]), [:])
+            }
+            return ("200 OK", ct, Api.json(["ok": true]), [:])
+
         case ("POST", "/api/ai/test"):
             return ("200 OK", ct, Api.json(AIStory.test()), [:])
 

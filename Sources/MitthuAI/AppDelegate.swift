@@ -82,6 +82,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         scheduler = ReminderScheduler(store: store)
         httpServer = HttpServer(store: store)
         AppState.shared.dashboardURL = httpServer.dashboardURL
+        // Mitthu, the desktop parrot (Settings → Mitthu).
+        Mitthu.shared.start(store: store)
         relay = RelayClient(store: store)
 
         // Restart the relay tunnel whenever the account gets (re)paired.

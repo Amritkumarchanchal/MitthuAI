@@ -72,7 +72,7 @@ enum AIStory {
         return out.joined(separator: "\n")
     }
 
-    private static let system = """
+    static let system = """
     You read a student's computer-activity summary and give sharp, honest insights. \
     The data comes from window titles, so be careful: say what the numbers show, \
     never invent activities. Don't repeat the facts already shown — add what they miss: \
@@ -159,7 +159,7 @@ enum AIStory {
         return String(h, radix: 36)
     }
 
-    private static func parse(_ raw: String) -> [String: Any]? {
+    static func parse(_ raw: String) -> [String: Any]? {
         guard let d = raw.data(using: .utf8) else { return nil }
         return (try? JSONSerialization.jsonObject(with: d)) as? [String: Any]
     }
@@ -179,7 +179,9 @@ enum AIStory {
     ///   • a server that rejects the parameter is asked again without it;
     ///   • a model that thinks anyway and gets cut off gets one retry with
     ///     room to finish (the only case that costs more).
-    static func ask(_ s: Settings, user: String, maxTokens: Int = 300)
+    static func ask(_ s: Settings, user: String, maxTokens: Int = 300,
+                    system: String = AIStory.system,
+                    parse: @escaping (String) -> [String: Any]? = AIStory.extractJSON)
         -> (answer: [String: Any]?, usage: Int?, error: String?) {
         var base = s.baseURL.trimmingCharacters(in: .whitespaces)
         while base.hasSuffix("/") { base.removeLast() }
@@ -192,7 +194,8 @@ enum AIStory {
         var used = 0
         var last = Reply()
         for _ in 0..<3 {
-            last = once(url: url, s: s, user: user, maxTokens: budget, noThinking: sendEffort)
+            last = once(url: url, s: s, user: user, maxTokens: budget, noThinking: sendEffort,
+                        system: system, parse: parse)
             used += last.usage ?? 0
             if let a = last.answer { return (a, used > 0 ? used : nil, nil) }
             if last.rejectedEffort && sendEffort {
@@ -222,7 +225,8 @@ enum AIStory {
         var cutOffWhileThinking = false
     }
 
-    private static func once(url: URL, s: Settings, user: String, maxTokens: Int, noThinking: Bool) -> Reply {
+    private static func once(url: URL, s: Settings, user: String, maxTokens: Int, noThinking: Bool,
+                             system: String, parse: @escaping (String) -> [String: Any]?) -> Reply {
         var req = URLRequest(url: url, timeoutInterval: 120)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -259,7 +263,7 @@ enum AIStory {
             let choice = (obj["choices"] as? [[String: Any]])?.first
             let msg = choice?["message"] as? [String: Any]
             let content = msg?["content"] as? String ?? ""
-            if let parsed = extractJSON(content) { out.answer = parsed; return }
+            if let parsed = parse(content) { out.answer = parsed; return }
             let thought = ((usage?["completion_tokens_details"] as? [String: Any])?["reasoning_tokens"] as? Int ?? 0) > 0
                 || !((msg?["reasoning_content"] as? String ?? msg?["reasoning"] as? String ?? "").isEmpty)
                 || content.contains("<think>")

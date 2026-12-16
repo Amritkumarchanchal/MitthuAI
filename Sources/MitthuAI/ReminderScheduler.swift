@@ -48,6 +48,11 @@ final class ReminderScheduler: NSObject, UNUserNotificationCenterDelegate {
         for r in store.pendingReminders(before: now) {
             let reminderId = Int64(r.int("reminder_id"))
             let n = ReminderScheduler.compose(r, dashboardURL: AppState.shared.dashboardURL, store: store)
+            // With Mitthu on the desktop, Mitthu says it instead of a banner.
+            if Mitthu.shared.takeReminder(n, factId: Int64(r.int("fact_id")), kind: r.str("kind")) {
+                store.markReminderFired(id: reminderId)
+                continue
+            }
             deliver(n, id: "mitthuai-reminder-\(reminderId)")
             store.markReminderFired(id: reminderId)
         }
@@ -232,7 +237,7 @@ final class ReminderScheduler: NSObject, UNUserNotificationCenterDelegate {
         completionHandler()
     }
 
-    private static func applicationURL(named name: String) -> URL? {
+    static func applicationURL(named name: String) -> URL? {
         let fm = FileManager.default
         for dir in ["/Applications", "/System/Applications", NSHomeDirectory() + "/Applications"] {
             let u = URL(fileURLWithPath: dir).appendingPathComponent(name + ".app")

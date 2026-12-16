@@ -9,6 +9,7 @@ final class MenuBarModel: ObservableObject {
     @Published var activeToday = ""
     @Published var importantCount = 0
     @Published var launchAtLogin = LoginItem.isEnabled
+    @Published var mitthu = MitthuBrain.shared.settings.visible
 }
 
 /// The popover shown from the menu bar icon.
@@ -82,6 +83,11 @@ struct MenuBarView: View {
                     .frame(maxWidth: .infinity)
             }
 
+            Toggle("Show Mitthu on the desktop", isOn: Binding(get: { model.mitthu },
+                                                               set: { setMitthu($0) }))
+                .toggleStyle(.checkbox)
+                .font(.caption)
+
             Toggle("Open at Login", isOn: Binding(get: { model.launchAtLogin },
                                                   set: { setLaunchAtLogin($0) }))
                 .toggleStyle(.checkbox)
@@ -96,6 +102,14 @@ struct MenuBarView: View {
         .frame(width: 280)
         .onAppear(perform: refresh)
         .onReceive(ticker) { _ in refresh() }
+    }
+
+    private func setMitthu(_ on: Bool) {
+        var s = MitthuBrain.shared.settings
+        s.visible = on
+        MitthuBrain.shared.save(s)
+        Mitthu.shared.apply()
+        model.mitthu = on
     }
 
     private func togglePause() {

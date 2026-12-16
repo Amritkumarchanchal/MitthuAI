@@ -148,10 +148,36 @@ menu rather than typing the address.
 | **Brain** | Deadlines, bills, watched videos and notes it picked up. 📚 marks study material on a revision ladder. How items are found and when they remind you: [docs/REMINDERS.md](docs/REMINDERS.md), controlled in Settings → Deadlines & reminders. |
 | **History** | Revision calendar with `.ics` export and Google Calendar links. |
 | **Rules** | "App + title contains … → category". Applies from now on; tick *also apply to past activity* to re-tag history. |
-| **Settings** | Pause, Open at Login, where deadlines are looked for and when you're reminded, quiet hours, revision steps, excluded apps, capture switches, video sources, AI, delete a date range, MCP setup. |
+| **Settings** | Two panes, switched at the top. **General:** pause, Open at Login, where deadlines are looked for and when you're reminded, quiet hours, revision steps, excluded apps, capture switches, video sources, AI, delete a date range, MCP setup. **🦜 Pet:** everything about Mitthu (below). |
 
-**Menu bar 🦜:** Open Dashboard · Pause / Resume Tracking · Open at Login ·
-Quit MitthuAI.
+**Menu bar 🦜:** Open Dashboard · Pause / Resume Tracking · Show Mitthu on the
+desktop · Open at Login · Quit MitthuAI.
+
+### Mitthu, the desktop parrot
+
+A small 3D parrot sits in a corner of your desktop (still by default — drag it
+anywhere). It knows your day from MitthuAI's own data and talks to you in a
+glass bubble beside it:
+
+- **Click it** for today: time on what matters to you as a small chart, your
+  plans, what's due with hours left, what to revise. On a busy day it leads
+  with *x/y done* and the pending list — click a task to mark it done.
+- **Reminders from Brain** come from Mitthu instead of banners, on time, with
+  **Open** (the mail or page it came from), **Done**, **Snooze**.
+- **Follow-ups:** a few days before a deadline — *"Hey, just a follow-up — did
+  you do this? You opened it in Gmail on 16 Dec."* **Done ✓**, **Not for me**
+  (removes it), **See it**, or a new date — all clicks, no typing.
+- **One-click questions** only when it's unsure: a video (*study, work or
+  fun?* — study keeps rewatch reminders), a date that reads two ways, a missed
+  rewatch.
+- **With AI on** (your local model, or your Claude subscription through Claude
+  Code), it decides what's worth saying, which deadlines are real, whether
+  you're on track, and connects the dots across what you studied this week.
+  It also reads newly captured lines for exam dates and work deadlines.
+
+Everything is in **Settings → 🦜 Pet**, including a **Log** of every message
+and every exchange with the AI, word for word. How it decides, and what is
+sent where: [docs/MITTHU.md](docs/MITTHU.md).
 
 **How the Story is made.** No AI is needed. MitthuAI groups your recorded
 window titles into activities and sorts them into kinds with simple word lists
@@ -250,7 +276,8 @@ the exact config. Claude gets these tools: `search_memory`, `get_timeline`,
 | Asked for Accessibility after **every** update | Run `./Tools/make-signing-cert.sh`, then `./build.sh`, and allow it one last time. |
 | Dashboard says *403* or *unauthorized* | Open it from 🦜 → **Open Dashboard**, which attaches your token, rather than typing the address. |
 | Browser tabs have no links | Allow MitthuAI in System Settings → Privacy & Security → Automation. |
-| No reminders pop up | Allow notifications in System Settings → Notifications → MitthuAI. |
+| No reminders pop up | Allow notifications in System Settings → Notifications → MitthuAI. With Mitthu on the desktop, reminders come from Mitthu instead (Settings → 🦜 Pet). |
+| Mitthu's AI says "isn't signed in" or "no answer" | Claude: open Terminal, run `claude`, type `/login` once. Local model: start LM Studio (or Ollama) with the model loaded. Settings → 🦜 Pet → Log shows each attempt and its error. |
 | Junk deadlines or reminders | Settings → Deadlines & reminders: switch off that kind of place, or add the site/app to *Never look on these sites or apps*. Full logic: [docs/REMINDERS.md](docs/REMINDERS.md). |
 | A site or app is recorded as the wrong kind | Add a Rule (Rules tab), or tap the chip on the Today timeline. |
 | You don't want something recorded | Settings → *Excluded apps*, or 🦜 → **Pause Tracking**. Password managers are excluded by default, and password fields and private browser windows are never read. |
