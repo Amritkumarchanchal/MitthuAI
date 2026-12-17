@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import Combine
 import Metal
 
 // Mitthu on the desktop: the pet window, the message bubble beside it, and
@@ -373,13 +374,7 @@ final class AskModel: ObservableObject {
     var touched = Date()
 }
 
-private struct AskSizeKey: PreferenceKey {
-    static var defaultValue: CGSize = .zero
-    static func reduce(value: inout CGSize, nextValue: () -> CGSize) { value = nextValue() }
-}
-
 private struct AskView: View {
-    var onSize: (CGSize) -> Void = { _ in }
     let petName: String
     let suggestions: [(label: String, question: String)]
     @ObservedObject var model: AskModel
@@ -440,11 +435,6 @@ private struct AskView: View {
             .frame(width: 300).padding(.horizontal, 20).padding(.vertical, 16)
             .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous)
                 .strokeBorder(Color.white.opacity(0.22), lineWidth: 1).allowsHitTesting(false))
-            .fixedSize(horizontal: false, vertical: true)
-            // Its real size, measured after layout, so the panel fits it exactly.
-            .background(GeometryReader { g in Color.clear.preference(key: AskSizeKey.self, value: g.size) })
-            .onPreferenceChange(AskSizeKey.self) { onSize($0) }
-            .frame(maxHeight: .infinity, alignment: .top)
     }
 }
 
@@ -868,7 +858,8 @@ final class Mitthu {
     /// the answer shows in the same panel.
     private var asking: AskModel?
     private var lastAsk: AskModel?
-    private var askContent: (() -> NSView)?
+    private var askView: (() -> AskView)?
+    private var askWatch: AnyCancellable?
     fileprivate func doubleClickPet() {
         pendingClick?.cancel(); pendingClick = nil
         if asking != nil { hidePanel(); return }
@@ -879,13 +870,16 @@ final class Mitthu {
         lastAsk = model
         let c = brain.settings
         let suggestions = brain.askSuggestions
-        askContent = { [weak self] in
-            glassPanel(AskView(onSize: { self?.fitAsk($0) }, petName: c.petName, suggestions: suggestions, model: model,
-                               ask: { q in self?.runAsk(q, model) },
-                               openItem: { id in self?.hidePanel(); self?.openSource(id) },
-                               close: { self?.hidePanel(); self?.next() }), surface: c.surface)
+        let make: () -> AskView = { [weak self] in
+            AskView(petName: c.petName, suggestions: suggestions, model: model,
+                    ask: { q in self?.runAsk(q, model) },
+                    openItem: { id in self?.hidePanel(); self?.openSource(id) },
+                    close: { self?.hidePanel(); self?.next() })
         }
-        let p = floatingPanel(askContent!(), typing: true)
+        askView = make
+        let p = floatingPanel(glassPanel(make(), surface: c.surface), typing: true)
+        // Whenever the question, "thinking" or the answer changes, fit the panel to it.
+        askWatch = model.objectWillChange.sink { [weak self] _ in DispatchQueue.main.async { self?.fitAsk() } }
         panel = p
         asking = model
         alignPanel()
@@ -926,17 +920,25 @@ final class Mitthu {
 
     /// The ask panel grows with its answer; keep it sized and by the pet.
     /// The ask panel follows the size its content reports (see AskView).
-    private func relayout() {}
-    private func fitAsk(_ size: CGSize) {
-        DispatchQueue.main.async { [weak self] in
-            guard let self = self, let p = self.panel, self.asking != nil, size.width > 10, size.height > 10 else { return }
-            let cur = p.contentView?.frame.size ?? .zero
-            guard abs(cur.height - size.height) > 1 || abs(cur.width - size.width) > 1 else { return }
-            p.setContentSize(size)
-            p.contentView?.frame = NSRect(origin: .zero, size: size)
-            p.contentView?.subviews.forEach { $0.frame = NSRect(origin: .zero, size: size) }
-            self.alignPanel()
+    private func relayout() { fitAsk() }
+    /// Measures a fresh copy of the view in its current state (a hosting
+    /// view with default sizing reports its true fitting size), then sizes
+    /// the panel and everything inside it to that.
+    private func fitAsk() {
+        guard let p = panel, asking != nil, let make = askView else { return }
+        let size = NSHostingView(rootView: make()).fittingSize
+        guard size.width > 10, size.height > 10 else { return }
+        let cur = p.contentView?.frame.size ?? .zero
+        guard abs(cur.height - size.height) > 1 || abs(cur.width - size.width) > 1 else { return }
+        p.setContentSize(size)
+        func fill(_ v: NSView, _ depth: Int) {
+            v.frame = NSRect(origin: .zero, size: size)
+            if depth < 2 { v.subviews.filter { !($0 is NSHostingView<AskView>) || true }.forEach { sv in
+                if sv is NSHostingView<AskView> || String(describing: type(of: sv)).contains("ContentHolder") || String(describing: type(of: sv)).contains("CoreHosting") { fill(sv, depth + 1) }
+            } }
         }
+        if let cv = p.contentView { fill(cv, 0) }
+        alignPanel()
     }
 
     private func showCard() {
