@@ -2160,12 +2160,14 @@ async function loadStorage() {
       '<div class="row" style="gap:6px"><select id="st-days">' + [[15,'Older than 15 days'],[30,'Older than 30 days'],[60,'Older than 60 days'],[90,'Older than 90 days']].map(([v,t]) =>
         '<option value="' + v + '"' + (v === 30 ? ' selected' : '') + '>' + t + ' (' + (r.older[v] || 0).toLocaleString() + ')</option>').join('') + '</select>' +
       '<button class="btn small" onclick="cleanStorage(\'text\', +document.getElementById(\'st-days\').value)">Clean</button></div></div>' +
-    '<div class="toggle-row"><div><b>🦜 Mitthu log</b><div class="hint">Reminders and AI checks older than 15 days. Your questions stay.</div></div>' +
-      '<button class="btn small" onclick="cleanStorage(\'log\', 15)">Clean</button></div>' +
+    '<div class="toggle-row"><div><b>🦜 Mitthu log</b><div class="hint">Reminders and AI checks. Your questions stay.</div></div>' +
+      '<div class="row" style="gap:6px"><select id="st-log-days">' + [[15,'Older than 15 days'],[30,'Older than 30 days'],[60,'Older than 60 days'],[90,'Older than 90 days']].map(([v,t]) =>
+        '<option value="' + v + '"' + (v === 15 ? ' selected' : '') + '>' + t + '</option>').join('') + '</select>' +
+      '<button class="btn small" onclick="cleanStorage(\'log\', +document.getElementById(\'st-log-days\').value)">Clean</button></div></div>' +
     '<p class="hint" id="st-out">&nbsp;</p>';
 }
 async function cleanStorage(what, days) {
-  const msg = what === 'text' ? 'Delete captured screen text older than ' + days + ' days? Search won’t find it any more. This can’t be undone.' : 'Clean Mitthu’s log older than 15 days?';
+  const msg = what === 'text' ? 'Delete captured screen text older than ' + days + ' days? Search won’t find it any more. This can’t be undone.' : 'Clean Mitthu’s log older than ' + days + ' days?';
   if (!confirm(msg)) return;
   const out = document.getElementById('st-out');
   out.textContent = '🧹 Cleaning… on a big database this can take a minute or two. Keep this page open.';
