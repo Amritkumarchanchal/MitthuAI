@@ -141,6 +141,14 @@ enum DashboardHTML {
   .pt-card h3 { font-size:13.5px; margin:10px 0 2px; letter-spacing:.2px; }
   .pt-card .toggle-row { padding:8px 0; }
   .pt-card .toggle-row .hint { font-size:12px; margin-top:1px; }
+  .pt-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:8px; margin:8px 0 10px; }
+  .pt-tile { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:10px 12px; display:flex; flex-direction:column; gap:3px; min-height:62px; }
+  .pt-tile.off { opacity:.55; }
+  .pt-tile-top { display:flex; align-items:center; justify-content:space-between; gap:8px; font-size:13px; }
+  .pt-tile .hint { font-size:11.5px; }
+  .pt-tile-ctl { display:flex; gap:5px; flex-wrap:wrap; align-items:center; margin-top:5px; }
+  .pt-tile-ctl select { width:auto; padding:3px 6px; font-size:11.5px; }
+  .pt-tile-ctl .btn.small { padding:3px 9px; font-size:11.5px; }
   .pt-ctl { display:flex; gap:6px; align-items:center; flex-wrap:wrap; margin:-2px 0 6px; }
   .pt-ctl select { width:auto; padding:4px 8px; font-size:12px; }
   .pt-head { display:flex; gap:6px; align-items:center; flex-wrap:wrap; margin-bottom:8px; }
@@ -938,6 +946,10 @@ function ptRender() {
   const btn = (act, t, id) => '<button class="btn ghost small" data-do="' + act + '"' + (id ? ' data-id="' + id + '"' : '') + '>' + t + '</button>';
   const ctl = html => '<div class="pt-ctl">' + html + '</div>';
   const card = (title, body) => '<div class="pt-card"><h3>' + title + '</h3>' + body + '</div>';
+  // One small tile: title + switch on top, a short line, and its controls.
+  const tile = (k, title, hint, extra) => '<div class="pt-tile' + (k && !d[k] ? ' off' : '') + '"><div class="pt-tile-top"><b>' + title + '</b>' +
+    (k ? '<input type="checkbox" data-k="' + k + '"' + (d[k] ? ' checked' : '') + '>' : '') + '</div>' +
+    (hint ? '<div class="hint">' + hint + '</div>' : '') + (extra ? '<div class="pt-tile-ctl">' + extra + '</div>' : '') + '</div>';
   document.getElementById('pet-root').innerHTML =
     '<div class="pt-head"><span class="pt-pill">' + (st.onDesktop ? '🟢 On desktop' : '⚪️ Hidden') + '</span><span class="pt-pill">' + mtEsc(st.blocked) + '</span><span class="pt-pill">💬 ' + st.sentToday + ' today</span>' +
       '<span style="flex:1"></span>' + btn('test', 'Say hi') + (st.paused ? btn('resume', 'Resume') : btn('snooze', 'Snooze ' + d.snooze + 'm') + btn('mute', 'Mute today')) + btn('home', 'Reset spot') + '</div>' +
@@ -948,23 +960,19 @@ function ptRender() {
 
     ptToday(D.today, name) +
 
-    card('💬 Check-ins',
-      ptTog('followUps', '🔁 Deadline follow-ups', '“Done yet?” around the due date') +
-      ctl(opt('followUpDays', [1,2,3,5,7].map(n => [n, n + 'd before']).concat([])) + opt('followUpsPerDay', [1,2,3,5].map(n => [n, n + ' a day'])) + btn('followup', 'Try')) +
-      ptTog('announceNew', '📥 New in Brain', 'Told the moment it arrives') +
-      '<div class="toggle-row"><div><b>📅 Meetings</b><div class="hint">A heads-up before it starts</div></div>' + opt('meetingLead', [[0,'Off'],[5,'5 min'],[10,'10 min'],[15,'15 min'],[30,'30 min']]) + '</div>' +
-      ptTog('eveningRound', '🌙 Evening round', 'Pending items, one by one · ~' + mtEsc((D.dayEnd || '').split(' (')[0])) +
-      ctl(btn('round', 'Start now')) +
-      ptTog('recaps', '🏆 Weekly & monthly wins', 'What you achieved') +
-      ctl(btn('recap', 'This week', 'week') + btn('recap', 'This month', 'month')) +
-      ptTog('rewatchNudges', '📼 Missed rewatch', 'A nudge to rewatch') +
-      ptTog('askVideos', '🎬 Videos', 'Study, work or fun? One click') +
-      ptTog('askCategory', '🤔 What was this?', 'After long time on something new') +
-      ctl(opt('askCategoryMinutes', [15,30,45,60,90].map(n => [n, n + ' min']))) +
-      ptTog('askUnsure', '❓ When unsure', 'Checks an unclear date') +
-      ptTog('planNudges', '⏱ Keep me on plan', 'During your study/work times') +
-      ptTog('askQuestions', '📝 My own questions', 'Next exam, today’s plan…') +
-      ctl(opt('questionsPerDay', [1,2,3,4].map(n => [n, n + ' a day'])) + btn('question', 'Ask one')) +
+    card('💬 Check-ins', '<div class="pt-grid">' +
+      tile('followUps', '🔁 Follow-ups', '“Done yet?” near due', opt('followUpDays', [1,2,3,5,7].map(n => [n, n + 'd before'])) + opt('followUpsPerDay', [1,2,3,5].map(n => [n, n + '/day'])) + btn('followup', 'Try')) +
+      tile('announceNew', '📥 New in Brain', 'Told right away') +
+      tile(null, '📅 Meetings', 'Heads-up before', opt('meetingLead', [[0,'Off'],[5,'5 min'],[10,'10 min'],[15,'15 min'],[30,'30 min']])) +
+      tile('eveningRound', '🌙 Evening round', 'One by one · ~' + mtEsc((D.dayEnd || '').split(' (')[0]), btn('round', 'Start now')) +
+      tile('recaps', '🏆 Wins', 'Weekly & monthly', btn('recap', 'Week', 'week') + btn('recap', 'Month', 'month')) +
+      tile('rewatchNudges', '📼 Missed rewatch', 'A nudge to rewatch') +
+      tile('askVideos', '🎬 Videos', 'Study, work or fun?') +
+      tile('askCategory', '🤔 What was this?', 'Long time on new stuff', opt('askCategoryMinutes', [15,30,45,60,90].map(n => [n, n + ' min']))) +
+      tile('askUnsure', '❓ When unsure', 'Checks unclear dates') +
+      tile('planNudges', '⏱ Keep me on plan', 'During planned times') +
+      tile('askQuestions', '📝 My questions', 'Exam, today’s plan…', opt('questionsPerDay', [1,2,3,4].map(n => [n, n + '/day'])) + btn('question', 'Ask')) +
+      '</div>' +
       '<details class="rm-how"><summary>Questions (' + d.questions.length + ')</summary>' + questions + '</details>' +
       '<details class="rm-how"><summary>What ' + name + ' knows (' + (D.memory || []).length + ')</summary>' + (memory || '<p class="hint">Nothing yet.</p>') + '</details>') +
 
@@ -974,14 +982,11 @@ function ptRender() {
         ptSel('size', 'Size', {1:'Small',2:'Medium',3:'Large'}) + ptSel('surface', 'Bubble', {glass:'Liquid Glass',frost:'Frosted',solid:'Solid'}) +
         ptSel('clickStyle', 'Card text', {terminal:'Typing', instant:'Instant'}) + ptSel('clickSpeed', 'Speed', {fast:'Fast', normal:'Normal', slow:'Slow'}) +
         ptIn('seconds', 'Stays (sec)', d, 'number', 'min="5" max="60"') + '</div>' +
-      ptTog('motion', '🐾 Animate', 'Walks, naps, plays') +
-      ptTog('tracking', '👀 Eyes follow pointer', 'Needs Animate') +
-      ptTog('reactionMotion', '🎉 Cheer when it speaks', '') +
-      ptTog('clickSummary', '👆 Click for today', 'Double-click to ask anything')) +
+      '<div class="pt-grid">' + tile('motion', '🐾 Animate', 'Walks, naps, plays') + tile('tracking', '👀 Eyes follow', 'Needs Animate') +
+        tile('reactionMotion', '🎉 Cheer', 'When it speaks') + tile('clickSummary', '👆 Click for today', 'Double-click to ask') + '</div>') +
 
     card('🗣 Messages',
-      ptTog('talk', '💡 Speaks up', 'Its own tips about your day') +
-      ptTog('handlesReminders', '⏰ Says Brain reminders', 'Instead of banners') +
+      '<div class="pt-grid">' + tile('talk', '💡 Speaks up', 'Tips about your day') + tile('handlesReminders', '⏰ Says reminders', 'Instead of banners') + '</div>' +
       '<details class="rm-how"><summary>Messages (' + d.messages.length + ')</summary><p class="hint">' + D.tokens.split(' ').map(t => '<code>{' + t + '}</code>').join(' ') + '</p>' + msgs + '</details>' +
       '<details class="rm-how"><summary>When it may speak</summary><div class="pt-days">' + days + '</div>' +
         '<div class="ai-grid">' + ptIn('start', 'From', d, 'time') + ptIn('end', 'Until', d, 'time') + ptIn('gap', 'Gap (min)', d, 'number', 'min="5" max="360"') +
@@ -989,13 +994,14 @@ function ptRender() {
         ptTog('idle', 'Wait while I’m away', '') + '</details>') +
 
     card('✨ AI',
-      ptTog('smart', '🧠 Use AI', mtEsc(D.aiName || 'not set') + (D.aiReady ? ' ✓' : ' — set it up') + ' · <a href="#" onclick="setPane(\'general\');return false">change</a>') +
-      ctl('<span class="hint">Check every</span>' + opt('smartEvery', [[30,'30 min'],[60,'1 h'],[120,'2 h'],[180,'3 h'],[240,'4 h'],[360,'6 h']]) + btn('smart', 'Check now')) +
-      ptTog('smartReminders', '✍️ Reword reminders', 'Clearer, with why it matters') +
-      ptTog('smartSkipNoise', '🤫 Hold back noise', 'Undo anytime in the Log') +
-      ptTog('scanText', '🔎 Find deadlines in what I read', 'Only new lines with a date') +
-      ctl('<span class="hint">Read every</span>' + opt('scanEvery', [[30,'30 min'],[60,'1 h'],[120,'2 h'],[240,'4 h']]) + btn('scan', 'Read now')) +
-      ptTog('aiWrites', '🪄 Write questions ahead', 'Ready when the moment comes') +
+      '<div class="pt-grid">' +
+      tile('smart', '🧠 Use AI', mtEsc(D.aiName || 'not set') + (D.aiReady ? ' ✓' : '') + ' · <a href="#" onclick="setPane(\'general\');return false">change</a>',
+           opt('smartEvery', [[30,'every 30 min'],[60,'every 1 h'],[120,'every 2 h'],[180,'every 3 h'],[240,'every 4 h'],[360,'every 6 h']]) + btn('smart', 'Check')) +
+      tile('scanText', '🔎 Find deadlines', 'In new lines you read', opt('scanEvery', [[30,'every 30 min'],[60,'every 1 h'],[120,'every 2 h'],[240,'every 4 h']]) + btn('scan', 'Read')) +
+      tile('smartReminders', '✍️ Reword reminders', 'Clearer, with why') +
+      tile('smartSkipNoise', '🤫 Hold back noise', 'Undo in the Log') +
+      tile('aiWrites', '🪄 Write ahead', 'Questions ready in time') +
+      '</div>' +
       '<div class="k" style="margin:12px 0 6px">About me</div>' +
       '<textarea data-k="aiContext" rows="2" maxlength="800" placeholder="e.g. GATE 2027 · IITM BS · StudyWell is my project">' + mtEsc(d.aiContext) + '</textarea>' +
       (pick.at ? '<p class="hint">Last: ' + (pick.say ? '“' + mtEsc(pick.say) + '”' : 'nothing worth saying') + '</p>' : '') +
@@ -1046,6 +1052,7 @@ function ptSave(now) {
 }
 function ptChange(e) {
   const t = e.target; if (!t.closest || !t.closest('#pet-root') || !t.dataset.k) return;
+  if (t.type === 'checkbox' && t.parentElement.classList.contains('pt-tile-top')) t.closest('.pt-tile').classList.toggle('off', !t.checked);
   const qi = t.closest('.pt-item'), mi = t.closest('.pt-msg');
   const obj = qi ? ptDraft.questions[+qi.dataset.q] : mi ? ptDraft.messages[+mi.dataset.i] : ptDraft;
   let v = t.type === 'checkbox' ? t.checked : t.type === 'number' ? (parseInt(t.value, 10) || 0) : t.value;
