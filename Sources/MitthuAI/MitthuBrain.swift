@@ -1567,9 +1567,9 @@ final class MitthuBrain {
     /// Your question plus what MitthuAI knows (today, this week, deadlines for
     /// the next 30 days, your notes) to the model; the answer comes back with
     /// the Brain items it used, each with its link. Blocking. Logged.
-    func askAnything(_ question: String) -> (answer: String, items: [(id: Int64, title: String, url: String)], error: String?) {
+    func askAnything(_ question: String) -> (answer: String, greeting: String, items: [(id: Int64, title: String, url: String)], error: String?) {
         let q = String(question.trimmingCharacters(in: .whitespacesAndNewlines).prefix(400))
-        guard !q.isEmpty, let store = store else { return ("", [], nil) }
+        guard !q.isEmpty, let store = store else { return ("", "", [], nil) }
         let now = Date()
         let s = snapshot(now: now)
         var data = digest(s, now: now)
@@ -1595,24 +1595,37 @@ final class MitthuBrain {
         let system = """
             You are \(settings.petName), a friendly parrot on the user's Mac desktop; \(callThem). \
             They double-clicked you and asked a question. Answer it from their data below: specific, with real names, days and numbers from it, \
-            never invented. If the data doesn't say, tell them so plainly. Plain words, max 90 words, at most one emoji; never write the [id] tags in the answer. \
-            Reply with JSON only: {"answer": "your answer", "ids": [ids of the Brain items you mention, from the [id] tags]}.
+            never invented. If the data doesn't say, tell them so plainly. \
+            Start with a short warm greeting (max 7 words\(hasName ? ", using their name" : "")), then answer in 2–5 short points, \
+            most useful first, each max 16 words, each starting with one fitting emoji. No sign-off, no parrot emoji, never the [id] tags. \
+            Reply with JSON only: {"greeting": "Hey there! Here's your day", "points": ["📚 point", "⏰ point"], "ids": [ids of the Brain items you mention, from the [id] tags]}.
             \(aboutForAI)
             """
         let user = "Their data:\n\(data)\n\nTheir question: \(q)"
         let r = askModel(system: system, user: user, maxTokens: 700)
-        // The [id] tags are for linking, not for reading.
-        let answer = (r.answer?["answer"] as? String ?? "")
-            .replacingOccurrences(of: "\\s*\\[\\d+\\]", with: "", options: .regularExpression)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        // Points, one per line. The [id] tags are for linking, not for reading;
+        // greetings and the parrot sign-off are dropped.
+        func clean(_ t: String) -> String {
+            var t = t.replacingOccurrences(of: "\\s*\\[\\d+\\]", with: "", options: .regularExpression)
+                .replacingOccurrences(of: "🦜", with: "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if t.hasPrefix("- ") || t.hasPrefix("• ") { t = String(t.dropFirst(2)) }
+            return t
+        }
+        var points = (r.answer?["points"] as? [Any] ?? []).compactMap { $0 as? String }.map(clean).filter { !$0.isEmpty }
+        if points.isEmpty, let one = r.answer?["answer"] as? String {
+            points = one.components(separatedBy: CharacterSet(charactersIn: "\n")).map(clean).filter { !$0.isEmpty }
+        }
+        let answer = points.joined(separator: "\n")
+        let greeting = clean(r.answer?["greeting"] as? String ?? "")
         let ids = MitthuBrain.ids(r.answer?["ids"])
         let items: [(id: Int64, title: String, url: String)] = ids.prefix(4).compactMap { id in
             guard let f = store.db.query("SELECT title, url FROM facts WHERE id = ?", [id]).first else { return nil }
             return (id, shortTitle(id, f.str("title")), ReminderScheduler.bestLink(f.str("url"), title: f.str("title"), store: store))
         }
-        log("ask", title: "You asked: \(q.prefix(80))", said: answer, provider: r.provider, input: user, output: r.raw,
+        log("ask", title: "You asked: \(q.prefix(80))", said: (greeting.isEmpty ? "" : greeting + "\n") + answer, provider: r.provider, input: user, output: r.raw,
             decision: r.answer, error: answer.isEmpty ? (r.error ?? "No answer") : nil, ms: r.ms, factId: items.first?.id)
-        return (answer, items, answer.isEmpty ? (r.error ?? "The model didn't answer — try again.") : nil)
+        return (answer, greeting, items, answer.isEmpty ? (r.error ?? "The model didn't answer — try again.") : nil)
     }
 
     // MARK: New in Brain — said the moment it arrives

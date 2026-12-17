@@ -128,7 +128,7 @@ enum DashboardHTML {
   .mt-row { padding:10px 2px; border-bottom:1px solid var(--line); }
   .mt-row:last-child { border-bottom:0; }
   .mt-top { display:flex; gap:10px; justify-content:space-between; align-items:baseline; font-size:13.5px; }
-  .mt-text { margin-top:4px; font-size:13.5px; line-height:1.5; color:var(--text); opacity:.9; }
+  .mt-text { margin-top:4px; font-size:13.5px; line-height:1.55; color:var(--text); opacity:.9; white-space:pre-line; }
   .mt-note { display:flex; gap:10px; align-items:flex-start; }
   .mt-note .mt-text { margin-top:0; flex:1; }
   .mt-note .hint { white-space:nowrap; }

@@ -371,6 +371,8 @@ final class AskModel: ObservableObject {
     @Published var error = ""
     @Published var busy = false
     @Published var items: [GlanceRow] = []
+    @Published var field = 0          // a new text field after each send, so it empties
+    @Published var greeting = ""
     var touched = Date()
 }
 
@@ -405,9 +407,22 @@ private struct AskView: View {
                 HStack(spacing: 8) { ProgressView().scaleEffect(0.6).frame(width: 16, height: 16); Text("Thinking with your data…") }
                     .font(.system(size: 13, design: .rounded)).foregroundColor(.white.opacity(0.85))
             } else if !model.answer.isEmpty {
-                Text(model.answer).font(.system(size: 13.5, weight: .medium, design: .rounded))
-                    .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
-                    .textSelection(.enabled)
+                if !model.greeting.isEmpty {
+                    Text(model.greeting).font(.system(size: 14.5, weight: .bold, design: .rounded))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                // One row per point; a point that starts with an emoji uses it as its bullet.
+                VStack(alignment: .leading, spacing: 7) {
+                    ForEach(Array(model.answer.split(separator: "\n").map(String.init).enumerated()), id: \.offset) { _, line in
+                        let first = line.first.map(String.init) ?? ""
+                        let emoji = line.unicodeScalars.first.map { $0.properties.isEmojiPresentation || $0.properties.isEmoji && $0.value > 0x2000 } ?? false
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text(emoji ? first : "•").foregroundColor(mint).frame(width: 18, alignment: .center)
+                            Text(emoji ? String(line.dropFirst()).trimmingCharacters(in: .whitespaces) : line)
+                                .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                }.font(.system(size: 13, weight: .medium, design: .rounded)).textSelection(.enabled)
                 ForEach(model.items.indices, id: \.self) { i in
                     let it = model.items[i]
                     Button(action: { if let id = it.factId { openItem(id) } }) {
@@ -424,6 +439,7 @@ private struct AskView: View {
             }
             HStack(spacing: 6) {
                 TextField("Or ask anything…", text: $model.text, onCommit: { ask(model.text) })
+                    .id(model.field)
                     .textFieldStyle(.plain).font(.system(size: 12.5, design: .rounded))
                     .padding(.horizontal, 9).padding(.vertical, 6)
                     .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.white.opacity(0.12)))
@@ -890,7 +906,7 @@ final class Mitthu {
     private func runAsk(_ q: String, _ model: AskModel) {
         let question = q.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !question.isEmpty, !model.busy else { return }
-        model.asked = question; model.text = ""; model.answer = ""; model.error = ""; model.items = []; model.busy = true
+        model.asked = question; model.text = ""; model.field += 1; model.answer = ""; model.greeting = ""; model.error = ""; model.items = []; model.busy = true
         model.touched = Date()
         relayout()
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -899,6 +915,7 @@ final class Mitthu {
             DispatchQueue.main.async {
                 model.busy = false
                 model.touched = Date()
+                model.greeting = r.greeting
                 model.answer = r.answer
                 model.error = r.error ?? ""
                 let f = DateFormatter(); f.dateFormat = "d MMM"
@@ -909,7 +926,7 @@ final class Mitthu {
                 // Panel closed meanwhile: the answer still comes, as a bubble
                 // (and it's on the dashboard's Today page either way).
                 guard self.asking === model else {
-                    self.say(MitthuNote(id: "answer", label: "YOU ASKED", text: r.answer.isEmpty ? "😕 I couldn't answer “\(question.prefix(60))” — \(r.error ?? "try again")." : "💬 " + r.answer,
+                    self.say(MitthuNote(id: "answer", label: "YOU ASKED", text: r.answer.isEmpty ? "😕 I couldn't answer “\(question.prefix(60))” — \(r.error ?? "try again")." : (r.greeting.isEmpty ? "" : r.greeting + "\n") + r.answer,
                                         effect: "quest", factId: r.items.first?.id, urgent: true))
                     return
                 }

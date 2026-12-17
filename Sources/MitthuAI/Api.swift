@@ -195,7 +195,7 @@ final class Api {
                 return ("200 OK", ct, Api.json(["ok": true, "saved": n, "titles": rows]), [:])
             case "ask":
                 let r = b.askAnything(body["question"] as? String ?? "")
-                return ("200 OK", ct, Api.json(["ok": r.error == nil, "answer": r.answer, "error": r.error ?? "",
+                return ("200 OK", ct, Api.json(["ok": r.error == nil, "greeting": r.greeting, "answer": r.answer, "error": r.error ?? "",
                                                 "items": r.items.map { ["id": $0.id, "title": $0.title, "url": $0.url] }]), [:])
             case "prepare":
                 let n = b.prepareLines()
