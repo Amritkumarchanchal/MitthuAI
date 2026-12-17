@@ -193,14 +193,15 @@ enum AIStory {
     ///     room to finish (the only case that costs more).
     static func ask(_ s: Settings, user: String, maxTokens: Int = 300,
                     system: String = AIStory.system,
-                    parse: @escaping (String) -> [String: Any]? = AIStory.extractJSON)
+                    parse: @escaping (String) -> [String: Any]? = AIStory.extractJSON,
+                    session: AISession? = nil)
         -> (answer: [String: Any]?, usage: Int?, error: String?) {
         if usesClaude {
-            let r = ClaudeCode.ask(system: system, prompt: user, model: Config.shared.aiClaudeModel, path: "", parse: parse)
+            let r = ClaudeCode.ask(system: system, prompt: user, model: Config.shared.aiClaudeModel, path: "", parse: parse, session: session)
             return (r.answer, nil, r.error)
         }
         if usesGemini {
-            let r = GeminiCLI.ask(system: system, prompt: user, model: Config.shared.aiGeminiModel, parse: parse)
+            let r = GeminiCLI.ask(system: system, prompt: user, model: Config.shared.aiGeminiModel, parse: parse, session: session)
             return (r.answer, nil, r.error)
         }
         var base = s.baseURL.trimmingCharacters(in: .whitespaces)
@@ -323,3 +324,8 @@ enum AIStory {
         return ["ok": false, "error": r.error ?? "No answer."]
     }
 }
+
+/// One conversation the AI keeps going (Claude Code, Antigravity), so a
+/// day's screen reads build on each other — like one coding session — instead
+/// of starting cold each time. Empty id = start a new one.
+final class AISession { var id = ""; var turns = 0 }

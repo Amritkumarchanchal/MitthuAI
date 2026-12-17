@@ -197,10 +197,21 @@ back, and what it said. Each step links to its item.
 
 All of it lives in `~/Library/Application Support/MitthuAI/`.
 
-## Hourly notes
+## Screen reads (hourly notes)
 
-Once an hour, the AI chosen in Settings → General → AI reads the last
-clock hour of your screen and writes it up as short notes — one per topic,
+1 to 12 times an hour (Settings → 🦜 Pet → AI → 📝 Screen reads; default
+once), the AI chosen in Settings → General → AI reads what's new on your
+screen since the last read — the hour cut into equal slices, e.g. 10× =
+every 6 minutes. Before each read it gets the **context file**
+(`~/Library/Application Support/MitthuAI/mitthu-context.md`, also in
+Brain → 📅 Days): today's notes so far, what's due in the next 14 days, what
+it already told you, and About me. A topic that continues updates its note
+instead of adding a new one. When it notices something worth saying — a link
+between what you're doing and a deadline, a pattern — Mitthu tells you
+(💡 Tell me what it notices). The hourly AI cap never drops below the reads
+plus two.
+
+Each read covers its slice of and writes it up as short notes — one per topic,
 with a title, a 30-word summary, study/work/fun, tags, time spent and a
 link. The same read finds deadlines and files them in Brain, so the
 separate deadline reader steps aside while this is on.
@@ -218,3 +229,42 @@ separate deadline reader steps aside while this is on.
   notes closest to your question by meaning (on-device fingerprints) and
   sends those instead of raw screen text. Smart checks get today's notes.
 - **Turn off:** Settings → 🦜 Pet → AI → 📝 Hourly notes.
+
+## Week and month files
+
+After every screen read Mitthu rewrites two plain files next to the context
+file: `mitthu-week.md` (this week, day by day: time per kind, each note with
+its summary, what got done, what's still open) and `mitthu-month.md` (the
+same for the month, titles only). Read them in Brain → 📅 Days → 🗓 This week
+/ 📆 This month. The context file also gets one line for each earlier day
+of the week, so a read never loses the week's thread.
+
+## Keep reminding (urgent items)
+
+Deadlines and bills due within 3 days (or up to 2 days late), anything you
+added yourself with a date, and anything the AI called important come back
+every 1–4 h (🔥 Keep reminding) until you pick a button: ✅ Done, ⏰ 1 h,
+🌙 Tonight (an hour before your usual end of day), 🗓 Tomorrow (10 AM) or
+🙅 Drop. They respect active hours, pause and away, but not the gap between
+messages. At most one urgent reminder every 20 minutes.
+
+## Casual questions
+
+Now and then a screen read asks one curious question about what you're doing,
+with 2–4 short answers to tap (💬 Casual questions, 1–8 a day, at least 90
+min apart). Your answer goes into the context file ("They told you today"),
+so later reads and Ask know it.
+
+## One session a day
+
+With Claude Code or Antigravity, the day's screen reads share one
+conversation (🧵 One session a day), so each read builds on the last. The
+whole thread is resent each time (Antigravity: a second turn ~26k tokens vs
+~13k), so a new thread starts every 12 reads; the context file carries
+everything across. Not used with a model server.
+
+## Saved state
+
+Mitthu's saved state (how far it has read, snoozes, what it asked, where you
+dragged it) loads over the defaults, so a newer version that adds a field
+keeps the rest instead of starting over.

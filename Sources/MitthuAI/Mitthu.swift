@@ -41,12 +41,19 @@ private struct Bubble: View {
                 .fixedSize(horizontal: false, vertical: true).lineSpacing(2)
                 .contentShape(Rectangle()).onTapGesture { if note.choices.isEmpty { tap("open") } }
             if !note.choices.isEmpty {
-                HStack(spacing: 8) {
-                    ForEach(note.choices, id: \.self) { c in
-                        Button(action: { tap("choice:" + c) }) {
-                            Text(c).fixedSize().padding(.horizontal, 12).padding(.vertical, 6)
-                                .background(Capsule().fill(mint.opacity(0.18)))
-                        }.foregroundColor(mint)
+                // Rows: three short choices a row, fewer when they're longer.
+                let longest = note.choices.map { $0.count }.max() ?? 0
+                let per = longest > 13 ? 1 : longest > 8 ? 2 : 3
+                VStack(alignment: .leading, spacing: 7) {
+                    ForEach(Array(stride(from: 0, to: note.choices.count, by: per)), id: \.self) { i in
+                        HStack(spacing: 8) {
+                            ForEach(Array(note.choices[i..<min(i + per, note.choices.count)]), id: \.self) { c in
+                                Button(action: { tap("choice:" + c) }) {
+                                    Text(c).fixedSize().padding(.horizontal, 12).padding(.vertical, 6)
+                                        .background(Capsule().fill(mint.opacity(0.18)))
+                                }.foregroundColor(mint)
+                            }
+                        }
                     }
                 }.font(.system(size: 12, weight: .semibold, design: .rounded)).fixedSize()
             } else {
@@ -608,6 +615,8 @@ final class Mitthu {
             // New in Brain: said now, whatever else is going on.
             let fresh = (self.brain.meetingSoon().map { [$0] } ?? []) + self.brain.newInBrain()
             var note = self.brain.tick()
+            // Urgent and still open: back every few hours until you pick something.
+            if note == nil, let n = self.brain.nagDue() { note = n }
             // The end of your day: everything pending, one by one.
             var roundNotes: [MitthuNote] = []
             if note == nil, self.brain.roundDue() { roundNotes = self.brain.eveningRound() }
@@ -693,6 +702,15 @@ final class Mitthu {
         case "brain": openDashboard("brain")
         case "done":
             if let id = note.factId { brain.store?.setFactStatus(id: id, status: "done") }
+        case let a where a.hasPrefix("choice:") && (note.id.hasPrefix("nag:") || note.id == "chat"):
+            let c0 = String(a.dropFirst(7))
+            let reply = note.id == "chat" ? brain.chatAnswer(c0) : brain.nagChoice(Int64(note.id.dropFirst(4)) ?? 0, c0)
+            let label = brain.settings.petName.uppercased()
+            if reply.isEmpty { next(); return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+                self?.say(MitthuNote(id: "answer", label: label, text: reply, effect: c0.contains("Done") ? "xp" : nil))
+            }
+            return
         case let a where a.hasPrefix("choice:"):
             let p = String(a.dropFirst(7)).lowercased()
             brain.setPriority(p)

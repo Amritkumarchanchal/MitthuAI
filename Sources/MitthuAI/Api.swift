@@ -111,7 +111,7 @@ final class Api {
                            "paused": b.paused, "sentToday": b.sentToday,
                            "deadlines": snap.deadlines.count, "revisions": snap.revisions.count],
                 "smartPick": b.smartPick, "held": b.heldToday, "provider": b.providerName,
-                "scanProvider": b.providerName(b.settings.scanProvider), "memory": b.memoryRows(), "today": b.todayView(), "dayEnd": { let e = b.usualDayEnd(); return MitthuBrain.clock(e.minutes) + (e.learned ? " (learned from your last 2 weeks)" : " (your active hours’ end, until it learns)") }(), "aiTold": b.aboutForAI, "notesUntil": b.notesUntil, "aiCallsHour": b.aiCallsLastHour, "aiName": AIStory.providerName, "lastRecap": b.lastRecap, "lines": b.preparedLines(),
+                "scanProvider": b.providerName(b.settings.scanProvider), "memory": b.memoryRows(), "today": b.todayView(), "dayEnd": { let e = b.usualDayEnd(); return MitthuBrain.clock(e.minutes) + (e.learned ? " (learned from your last 2 weeks)" : " (your active hours’ end, until it learns)") }(), "aiTold": b.aboutForAI, "notesUntil": b.notesUntil, "aiCallsHour": b.aiCallsLastHour, "aiBudget": b.budget, "sessionTurns": b.sessionTurns, "aiName": AIStory.providerName, "lastRecap": b.lastRecap, "lines": b.preparedLines(),
                 "aiReady": AIStory.isReady, "aiModel": Config.shared.aiModel,
             ]), [:])
 
@@ -180,8 +180,14 @@ final class Api {
             let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"
             let day = req.query["day"].flatMap { f.date(from: $0) != nil ? $0 : nil } ?? f.string(from: Date())
             let days = store.db.query("SELECT date(start_ts,'unixepoch','localtime') AS d, COUNT(*) AS n FROM mitthu_notes GROUP BY d ORDER BY d DESC LIMIT 60")
+            let context = (try? String(contentsOf: MitthuBrain.contextURL, encoding: .utf8)) ?? ""
+            MitthuBrain.shared.writeRollups()
+            let week = (try? String(contentsOf: MitthuBrain.weekURL, encoding: .utf8)) ?? ""
+            let month = (try? String(contentsOf: MitthuBrain.monthURL, encoding: .utf8)) ?? ""
             return ("200 OK", ct, Api.json(["day": day, "notes": MitthuBrain.shared.notesFor(day: day), "days": days,
-                                            "until": MitthuBrain.shared.notesUntil]), [:])
+                                            "until": MitthuBrain.shared.notesUntil, "context": context, "week": week, "month": month,
+                                            "weekPath": MitthuBrain.weekURL.path, "monthPath": MitthuBrain.monthURL.path,
+                                            "contextPath": MitthuBrain.contextURL.path]), [:])
 
         case ("GET", "/api/mitthu/gemini"):
             return ("200 OK", ct, Api.json(GeminiCLI.status()), [:])
@@ -250,10 +256,17 @@ final class Api {
                 DispatchQueue.main.async { Mitthu.shared.ask(id) }
             case "forget":
                 if let id = (body["id"] as? Int).map(Int64.init) ?? (body["id"] as? Double).map({ Int64($0) }) { b.forget(id) }
+            case "nag":
+                guard let n = b.nagDue(force: true) else {
+                    return ("200 OK", ct, Api.json(["ok": false, "error": "Nothing urgent right now — no deadline or bill due in the next 3 days."]), [:])
+                }
+                DispatchQueue.main.async { Mitthu.shared.say(n) }
+                return ("200 OK", ct, Api.json(["ok": true, "said": b.named(n.text)]), [:])
             case "notes":
                 let r = b.runNotes(manual: true)
                 if let n = r.note { DispatchQueue.main.async { Mitthu.shared.say(n) } }
-                return ("200 OK", ct, Api.json(["ok": r.error == nil, "error": r.error ?? "", "cards": r.cards, "until": b.notesUntil]), [:])
+                return ("200 OK", ct, Api.json(["ok": r.error == nil, "error": r.error ?? "", "cards": r.cards, "until": b.notesUntil,
+                                                    "told": r.note?.id == "insight" ? r.note!.text : ""]), [:])
             case "scan":
                 let r = b.runScan()
                 if let n = r.note { DispatchQueue.main.async { Mitthu.shared.say(n) } }

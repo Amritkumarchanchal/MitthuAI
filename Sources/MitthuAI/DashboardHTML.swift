@@ -122,6 +122,7 @@ enum DashboardHTML {
   .ai-ask { display:flex; justify-content:space-between; align-items:center; gap:12px; }
   .ai-h { font-size:17px; margin:8px 0 10px; }
   .ai-next { margin-top:10px; font-size:13.5px; padding-top:10px; border-top:1px solid var(--line); }
+  .dy-ctx { white-space:pre-wrap; font-size:12px; line-height:1.5; max-height:420px; overflow:auto; background:var(--bg); border:1px solid var(--border); border-radius:8px; padding:10px; }
   .dy-hour { font-size:11.5px; color:var(--muted); text-transform:uppercase; letter-spacing:.04em; margin:14px 0 6px; }
   .dy-card { border:1px solid var(--border); border-radius:10px; padding:10px 12px; margin-bottom:6px; }
   .dy-top { display:flex; justify-content:space-between; gap:8px; }
@@ -498,6 +499,9 @@ enum DashboardHTML {
         <select id="dy-pick" onchange="loadDays(this.value)"></select></div>
       <div id="dy-list"><div class="empty">Loading…</div></div>
     </div>
+    <div class="section">
+      <div class="mt-tabs"><button class="mt-tab on" data-f="context" onclick="dyFile('context')">📄 Context</button><button class="mt-tab" data-f="week" onclick="dyFile('week')">🗓 This week</button><button class="mt-tab" data-f="month" onclick="dyFile('month')">📆 This month</button></div>
+      <div class="hint" id="dy-path" style="margin:8px 0"></div><pre id="dy-ctx" class="dy-ctx"></pre></div>
   </div>
   <div id="br-items">
   <div class="section">
@@ -986,6 +990,8 @@ function ptRender() {
       tile('askVideos', '🎬 Videos', 'Study, work or fun?') +
       tile('askCategory', '🤔 What was this?', 'Long time on new stuff', opt('askCategoryMinutes', [15,30,45,60,90].map(n => [n, n + ' min']))) +
       tile('askUnsure', '❓ When unsure', 'Checks unclear dates') +
+      tile('keepReminding', '🔥 Keep reminding', 'Urgent items until you act', opt('nagEvery', [[60,'every 1 h'],[120,'every 2 h'],[180,'every 3 h'],[240,'every 4 h']]) + btn('nag', 'Try')) +
+      tile('casualQs', '💬 Casual questions', 'After a screen read', opt('chatsPerDay', [1,2,3,5,8].map(n => [n, n + '/day']))) +
       tile('planNudges', '⏱ Keep me on plan', 'During planned times') +
       tile('askQuestions', '📝 My questions', 'Exam, today’s plan…', opt('questionsPerDay', [1,2,3,4].map(n => [n, n + '/day'])) + btn('question', 'Ask')) +
       '</div>' +
@@ -1013,8 +1019,11 @@ function ptRender() {
       '<div class="pt-grid">' +
       tile('smart', '🧠 Use AI', mtEsc(D.aiName || 'not set') + (D.aiReady ? ' ✓' : '') + ' · <a href="#" onclick="setPane(\'general\');return false">change</a>',
            opt('smartEvery', [[30,'every 30 min'],[60,'every 1 h'],[120,'every 2 h'],[180,'every 3 h'],[240,'every 4 h'],[360,'every 6 h']]) + btn('smart', 'Check')) +
-      tile('hourlyNotes', '📝 Hourly notes', 'Reads each hour · finds deadlines' + (D.notesUntil ? ' · up to ' + new Date(D.notesUntil * 1000).toLocaleTimeString([], {hour:'numeric', minute:'2-digit'}) : ''), btn('notes', 'Read last hour')) +
-      tile('', '⚡ AI calls / hour', (D.aiCallsHour || 0) + ' in the last hour · your asks always go', opt('aiPerHour', [[3,'3'],[4,'4'],[6,'6'],[8,'8'],[12,'12']])) +
+      tile('hourlyNotes', '📝 Screen reads', 'Notes + deadlines' + (D.notesUntil ? ' · read up to ' + new Date(D.notesUntil * 1000).toLocaleTimeString([], {hour:'numeric', minute:'2-digit'}) : ''),
+           opt('readsPerHour', [[1,'1× / hour'],[2,'2× / hour'],[3,'3× / hour'],[4,'4× / hour'],[6,'6× / hour'],[10,'10× / hour'],[12,'12× / hour']]) + btn('notes', 'Read now')) +
+      tile('tellInsights', '💡 Tell me what it notices', 'Through ' + mtEsc(d.petName || 'Mitthu')) +
+      tile('daySession', '🧵 One session a day', 'Claude / Antigravity keep the day’s thread' + (D.sessionTurns ? ' · ' + D.sessionTurns + ' reads today' : '')) +
+      tile('', '⚡ AI calls / hour', (D.aiCallsHour || 0) + ' used · cap ' + (D.aiBudget || d.aiPerHour) + ' · your asks always go', opt('aiPerHour', [[3,'3'],[4,'4'],[6,'6'],[8,'8'],[12,'12'],[16,'16'],[20,'20']])) +
       (d.hourlyNotes ? '' : tile('scanText', '🔎 Find deadlines', 'In new lines you read', opt('scanEvery', [[30,'every 30 min'],[60,'every 1 h'],[120,'every 2 h'],[240,'every 4 h']]) + btn('scan', 'Read'))) +
       tile('smartReminders', '✍️ Reword reminders', 'Clearer, with why') +
       tile('smartSkipNoise', '🤫 Hold back noise', 'Undo in the Log') +
@@ -1074,7 +1083,7 @@ function ptChange(e) {
   const qi = t.closest('.pt-item'), mi = t.closest('.pt-msg');
   const obj = qi ? ptDraft.questions[+qi.dataset.q] : mi ? ptDraft.messages[+mi.dataset.i] : ptDraft;
   let v = t.type === 'checkbox' ? t.checked : t.type === 'number' ? (parseInt(t.value, 10) || 0) : t.value;
-  if (['size','smartEvery','scanEvery','questionsPerDay','followUpDays','followUpsPerDay','askCategoryMinutes','meetingLead','aiPerHour'].includes(t.dataset.k)) v = parseInt(v, 10);
+  if (['size','smartEvery','scanEvery','questionsPerDay','followUpDays','followUpsPerDay','askCategoryMinutes','meetingLead','aiPerHour','readsPerHour','nagEvery','chatsPerDay'].includes(t.dataset.k)) v = parseInt(v, 10);
   obj[t.dataset.k] = v;
   ptSync();
   ptSave(t.type === 'checkbox' || t.tagName === 'SELECT');
@@ -1119,10 +1128,13 @@ document.addEventListener('click', async e => {
     } else if (act === 'forget') {
       await api('/api/mitthu', {method:'POST', body: JSON.stringify({action:'forget', id: +b.dataset.id})});
       b.closest('.pt-mem').remove();
+    } else if (act === 'nag') {
+      const r = await api('/api/mitthu', {method:'POST', body: JSON.stringify({action: 'nag'})});
+      out.textContent = r.ok ? 'On the desktop: “' + r.said + '”' : r.error;
     } else if (act === 'notes') {
       const o = document.getElementById('pt-smart-out'); o.textContent = 'Reading the last hour…'; b.disabled = true;
       const r = await api('/api/mitthu', {method:'POST', body: JSON.stringify({action: 'notes'})});
-      o.innerHTML = r.error ? '✗ ' + mtEsc(r.error) : (r.cards ? '✓ ' + r.cards + ' note' + (r.cards === 1 ? '' : 's') + ' — <a href="#" onclick="show(\'brain\');brTab(\'days\');return false">see in Brain → Days</a>' : 'Nothing new to note — all read up to now.');
+      o.innerHTML = r.error ? '✗ ' + mtEsc(r.error) : (r.cards ? '✓ ' + r.cards + ' note' + (r.cards === 1 ? '' : 's') + ' — <a href="#" onclick="show(\'brain\');brTab(\'days\');return false">see in Brain → Days</a>' : 'Nothing new to note — all read up to now.') + (r.told ? ' · 💡 ' + mtEsc(r.told) : '');
       b.disabled = false;
     } else if (act === 'smart' || act === 'scan') {
       const o = document.getElementById('pt-smart-out'); o.textContent = act === 'scan' ? 'Reading…' : 'Asking…'; b.disabled = true;
@@ -1733,8 +1745,9 @@ async function loadDays(day) {
   if (!days.includes(today)) days.unshift(today);
   pick.innerHTML = days.map(d => '<option value="' + d + '">' + (d === today ? 'Today' : fmtDay(d)) + (r.days.find(x => x.d === d) ? ' · ' + r.days.find(x => x.d === d).n : '') + '</option>').join('');
   pick.value = r.day;
+  dyContext(r);
   const box = document.getElementById('dy-list');
-  if (!r.notes.length) { box.innerHTML = '<div class="empty">No notes yet for this day — they come once an hour (Settings → 🦜 Pet → AI → 📝 Hourly notes).</div>'; return; }
+  if (!r.notes.length) { box.innerHTML = '<div class="empty">No notes yet for this day — they come with each screen read (Settings → 🦜 Pet → AI → 📝 Screen reads).</div>'; return; }
   const hour = ts => new Date(ts * 1000).toLocaleTimeString([], {hour:'numeric'});
   let html = '', last = '';
   for (const n of r.notes) {
@@ -1748,6 +1761,14 @@ async function loadDays(day) {
       (n.url ? ' · <a href="' + mtEsc(n.url) + '" target="_blank">open ↗</a>' : '') + '</div></div>';
   }
   box.innerHTML = html;
+}
+let dyLast = null, dyWhich = 'context';
+function dyContext(r) { dyLast = r; dyFile(dyWhich); }
+function dyFile(w) {
+  dyWhich = w; const r = dyLast || {};
+  document.querySelectorAll('#br-days .mt-tab[data-f]').forEach(b => b.classList.toggle('on', b.dataset.f === w));
+  document.getElementById('dy-path').textContent = (w === 'week' ? r.weekPath : w === 'month' ? r.monthPath : r.contextPath) || '';
+  document.getElementById('dy-ctx').textContent = (w === 'week' ? r.week : w === 'month' ? r.month : r.context) || '(written at the next read)';
 }
 
 // Brain: sort, filter by type, and remove many at once.
