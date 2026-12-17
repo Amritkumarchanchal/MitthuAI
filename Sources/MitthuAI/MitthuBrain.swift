@@ -1556,11 +1556,12 @@ final class MitthuBrain {
     // MARK: Ask Mitthu (double-click the pet)
 
     /// Ready-made questions for the ask panel: one click, no typing.
-    var askSuggestions: [String] {
-        let p = priority
-        return ["What should I do next?", "Am I on track for my deadlines?",
-                p == "work" ? "What did I work on this week?" : "What did I study this week?",
-                "What's coming up this month?", "Where did my time go today?"]
+    /// Short chip label → the question it asks.
+    var askSuggestions: [(label: String, question: String)] {
+        let work = priority == "work"
+        return [("⏭ What next?", "What should I do next?"), ("🎯 On track?", "Am I on track for my deadlines?"),
+                (work ? "💼 My week" : "📚 My week", work ? "What did I work on this week?" : "What did I study this week?"),
+                ("📅 Coming up", "What's coming up this month?")]
     }
 
     /// Your question plus what MitthuAI knows (today, this week, deadlines for
@@ -1594,13 +1595,16 @@ final class MitthuBrain {
         let system = """
             You are \(settings.petName), a friendly parrot on the user's Mac desktop; \(callThem). \
             They double-clicked you and asked a question. Answer it from their data below: specific, with real names, days and numbers from it, \
-            never invented. If the data doesn't say, tell them so plainly. Plain words, max 90 words, at most one emoji. \
+            never invented. If the data doesn't say, tell them so plainly. Plain words, max 90 words, at most one emoji; never write the [id] tags in the answer. \
             Reply with JSON only: {"answer": "your answer", "ids": [ids of the Brain items you mention, from the [id] tags]}.
             \(aboutForAI)
             """
         let user = "Their data:\n\(data)\n\nTheir question: \(q)"
         let r = askModel(system: system, user: user, maxTokens: 700)
-        let answer = (r.answer?["answer"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        // The [id] tags are for linking, not for reading.
+        let answer = (r.answer?["answer"] as? String ?? "")
+            .replacingOccurrences(of: "\\s*\\[\\d+\\]", with: "", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
         let ids = MitthuBrain.ids(r.answer?["ids"])
         let items: [(id: Int64, title: String, url: String)] = ids.prefix(4).compactMap { id in
             guard let f = store.db.query("SELECT title, url FROM facts WHERE id = ?", [id]).first else { return nil }

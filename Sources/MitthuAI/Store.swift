@@ -1192,6 +1192,50 @@ final class Store {
         return n
     }
 
+    /// What takes the room, for Settings → General → Storage.
+    func storageInfo() -> [String: Any] {
+        let chunks = db.query("SELECT COUNT(*) AS n, MIN(ts) AS t FROM chunks").first
+        let log = db.query("SELECT COUNT(*) AS n FROM mitthu_log").first?.int("n") ?? 0
+        let events = db.query("SELECT COUNT(*) AS n, MIN(ts_start) AS t FROM events").first
+        func older(_ days: Int) -> Int { db.query("SELECT COUNT(*) AS n FROM chunks WHERE ts < ?", [Date().timeIntervalSince1970 - Double(days) * 86400]).first?.int("n") ?? 0 }
+        return ["bytes": dbSizeBytes(), "chunks": chunks?.int("n") ?? 0, "chunksSince": chunks?.double("t") ?? 0,
+                "events": events?.int("n") ?? 0, "eventsSince": events?.double("t") ?? 0, "log": log,
+                "older": ["15": older(15), "30": older(30), "60": older(60), "90": older(90)]]
+    }
+
+    /// Captured screen text older than N days goes — with its search data
+    /// (embeddings and the text index). Activity time, Brain, Story and
+    /// History stay. In batches, so tracking keeps working meanwhile.
+    func cleanCapturedText(olderThanDays days: Int) -> Int {
+        let cut = Date().timeIntervalSince1970 - Double(max(1, days)) * 86400
+        var total = 0
+        while true {
+            let ids = db.query("SELECT id FROM chunks WHERE ts < ? LIMIT 2000", [cut]).map { $0.int("id") }
+            if ids.isEmpty { break }
+            let list = ids.map(String.init).joined(separator: ",")
+            db.run("DELETE FROM embeddings WHERE chunk_id IN (\(list))")
+            db.run("DELETE FROM chunks WHERE id IN (\(list))")
+            total += ids.count
+        }
+        return total
+    }
+
+    /// Mitthu's log older than N days: the reminder and AI-check rows go;
+    /// what you asked and answered, and recaps, are kept but trimmed.
+    func cleanMitthuLog(olderThanDays days: Int) -> Int {
+        let cut = Date().timeIntervalSince1970 - Double(max(1, days)) * 86400
+        let n = db.query("SELECT COUNT(*) AS n FROM mitthu_log WHERE ts < ? AND kind NOT IN ('ask','answer','recap')", [cut]).first?.int("n") ?? 0
+        db.run("DELETE FROM mitthu_log WHERE ts < ? AND kind NOT IN ('ask','answer','recap')", [cut])
+        db.run("UPDATE mitthu_log SET input = '', output = '' WHERE ts < ?", [cut])
+        return n
+    }
+
+    /// Gives the freed room back to the disk. Can take a minute on a big file.
+    func compact() {
+        db.run("PRAGMA wal_checkpoint(TRUNCATE)")
+        db.run("VACUUM")
+    }
+
     func dbSizeBytes() -> Int64 {
         let path = dataDir.appendingPathComponent("mitthuai.db").path
         let attrs = try? FileManager.default.attributesOfItem(atPath: path)

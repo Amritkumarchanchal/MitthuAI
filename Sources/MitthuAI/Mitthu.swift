@@ -370,19 +370,20 @@ final class AskModel: ObservableObject {
     @Published var error = ""
     @Published var busy = false
     @Published var items: [GlanceRow] = []
+    var touched = Date()
 }
 
 private struct AskView: View {
     let petName: String
-    let suggestions: [String]
+    let suggestions: [(label: String, question: String)]
     @ObservedObject var model: AskModel
     let ask: (String) -> Void
     let openItem: (Int64) -> Void
     let close: () -> Void
-    private func chip(_ q: String) -> some View {
-        Button(action: { ask(q) }) {
-            Text(q).font(.system(size: 11.5, weight: .medium, design: .rounded)).lineLimit(1).fixedSize()
-                .padding(.horizontal, 9).padding(.vertical, 5)
+    private func chip(_ c: (label: String, question: String)) -> some View {
+        Button(action: { ask(c.question) }) {
+            Text(c.label).font(.system(size: 12, weight: .semibold, design: .rounded)).lineLimit(1)
+                .frame(maxWidth: .infinity).padding(.vertical, 6)
                 .background(Capsule().fill(mint.opacity(0.14)))
         }.foregroundColor(mint).disabled(model.busy)
     }
@@ -419,8 +420,8 @@ private struct AskView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 5) { ForEach(suggestions.prefix(2), id: \.self) { chip($0) } }
-                HStack(spacing: 5) { ForEach(suggestions.dropFirst(2).prefix(2), id: \.self) { chip($0) } }
+                HStack(spacing: 6) { ForEach(0..<min(2, suggestions.count), id: \.self) { chip(suggestions[$0]) } }
+                HStack(spacing: 6) { ForEach(2..<min(4, suggestions.count), id: \.self) { chip(suggestions[$0]) } }
             }
             HStack(spacing: 6) {
                 TextField("Or ask anything…", text: $model.text, onCommit: { ask(model.text) })
@@ -857,11 +858,15 @@ final class Mitthu {
     /// Double click: ask anything. The question and your data go to the AI;
     /// the answer shows in the same panel.
     private var asking: AskModel?
+    private var lastAsk: AskModel?
     fileprivate func doubleClickPet() {
         pendingClick?.cancel(); pendingClick = nil
         if asking != nil { hidePanel(); return }
         hidePanel()
-        let model = AskModel()
+        // Within 5 minutes, it opens where you left it: the last question and answer.
+        let model: AskModel
+        if let last = lastAsk, Date().timeIntervalSince(last.touched) < 300 { model = last } else { model = AskModel() }
+        lastAsk = model
         let c = brain.settings
         let view = AskView(petName: c.petName, suggestions: brain.askSuggestions, model: model,
                            ask: { [weak self] q in self?.runAsk(q, model) },
@@ -879,19 +884,27 @@ final class Mitthu {
         let question = q.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !question.isEmpty, !model.busy else { return }
         model.asked = question; model.text = ""; model.answer = ""; model.error = ""; model.items = []; model.busy = true
+        model.touched = Date()
         relayout()
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let self = self else { return }
             let r = self.brain.askAnything(question)
             DispatchQueue.main.async {
-                guard self.asking === model else { return }
                 model.busy = false
+                model.touched = Date()
                 model.answer = r.answer
                 model.error = r.error ?? ""
                 let f = DateFormatter(); f.dateFormat = "d MMM"
                 model.items = r.items.map { it in
                     let due = self.brain.store?.db.query("SELECT due_ts FROM facts WHERE id = ?", [it.id]).first?.double("due_ts") ?? 0
                     return GlanceRow(icon: "↗︎", title: it.title, tag: due > 0 ? f.string(from: Date(timeIntervalSince1970: due)) : "", factId: it.id, opens: true)
+                }
+                // Panel closed meanwhile: the answer still comes, as a bubble
+                // (and it's on the dashboard's Today page either way).
+                guard self.asking === model else {
+                    self.say(MitthuNote(id: "answer", label: "YOU ASKED", text: r.answer.isEmpty ? "😕 I couldn't answer “\(question.prefix(60))” — \(r.error ?? "try again")." : "💬 " + r.answer,
+                                        effect: "quest", factId: r.items.first?.id, urgent: true))
+                    return
                 }
                 self.relayout()
             }

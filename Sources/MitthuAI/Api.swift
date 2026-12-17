@@ -125,9 +125,29 @@ final class Api {
                                             "due": today["deadlines"] ?? [], "revisions": today["revisions"] ?? [],
                                             "priority": MitthuBrain.shared.priority, "smart": MitthuBrain.shared.settings.smart]), [:])
 
+        case ("GET", "/api/storage"):
+            return ("200 OK", ct, Api.json(store.storageInfo()), [:])
+
+        case ("POST", "/api/storage"):
+            let body = parseBody(req)
+            let before = store.dbSizeBytes()
+            let days = (body["days"] as? Int) ?? 30
+            var removed = 0
+            switch body["what"] as? String ?? "" {
+            case "text": removed = store.cleanCapturedText(olderThanDays: days)
+            case "log": removed = store.cleanMitthuLog(olderThanDays: days)
+            default: return ("400 Bad Request", ct, Api.json(["error": "what?"]), [:])
+            }
+            store.compact()
+            return ("200 OK", ct, Api.json(["ok": true, "removed": removed, "before": before, "after": store.dbSizeBytes()]), [:])
+
         case ("POST", "/api/quit"):
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { NSApp.terminate(nil) }
             return ("200 OK", ct, Api.json(["ok": true]), [:])
+
+        case ("GET", "/api/mitthu/asks"):
+            let rows = store.db.query("SELECT ts, title, said, error, ms, provider FROM mitthu_log WHERE kind = 'ask' ORDER BY ts DESC LIMIT 20")
+            return ("200 OK", ct, Api.json(["rows": rows]), [:])
 
         case ("GET", "/api/mitthu/claude"):
             return ("200 OK", ct, Api.json(ClaudeCode.status(path: MitthuBrain.shared.settings.claudePath)), [:])

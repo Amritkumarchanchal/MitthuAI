@@ -122,6 +122,21 @@ enum DashboardHTML {
   .ai-ask { display:flex; justify-content:space-between; align-items:center; gap:12px; }
   .ai-h { font-size:17px; margin:8px 0 10px; }
   .ai-next { margin-top:10px; font-size:13.5px; padding-top:10px; border-top:1px solid var(--line); }
+  .ask-row { padding:10px 0; border-bottom:1px solid var(--line); }
+  .ask-row:last-child { border-bottom:0; }
+  .ask-q { display:flex; gap:10px; justify-content:space-between; font-weight:600; font-size:13.5px; }
+  .ask-a { margin-top:4px; font-size:13.5px; line-height:1.45; color:var(--text); opacity:.88; }
+  .ask-err { color:#ffb86b; }
+  .pt-card { background:var(--panel2); border:1px solid var(--line); border-radius:14px; padding:4px 16px 10px; margin:12px 0; }
+  .pt-card h3 { font-size:13.5px; margin:10px 0 2px; letter-spacing:.2px; }
+  .pt-card .toggle-row { padding:8px 0; }
+  .pt-card .toggle-row .hint { font-size:12px; margin-top:1px; }
+  .pt-ctl { display:flex; gap:6px; align-items:center; flex-wrap:wrap; margin:-2px 0 6px; }
+  .pt-ctl select { width:auto; padding:4px 8px; font-size:12px; }
+  .pt-head { display:flex; gap:6px; align-items:center; flex-wrap:wrap; margin-bottom:8px; }
+  .pt-pill { font-size:12px; padding:4px 10px; border-radius:999px; background:var(--panel2); border:1px solid var(--line); }
+  #pet-root a, #ins-root a, .ins-item a { color:var(--text); text-decoration:underline; text-decoration-color:rgba(255,255,255,.35); text-underline-offset:2px; }
+  #pet-root a:hover, #ins-root a:hover { color:var(--accent2); }
   .ins-week { font-size:13px; font-weight:700; margin:18px 0 2px; color:var(--text); border-bottom:1px solid var(--line); padding-bottom:4px; }
   .ins-card { background:var(--panel2); border:1px solid var(--line); border-radius:12px; padding:10px 14px; margin:6px 0; font-size:13.5px; }
   .ins-top { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:4px; }
@@ -318,6 +333,10 @@ enum DashboardHTML {
     <div class="sechead"><h2>Timeline</h2><button class="btn small ghost" id="sortbtn" onclick="toggleSort()">Newest first ↓</button></div>
     <p class="hint" style="margin-bottom:8px">Tap a category chip on any row to teach MitthuAI. <b>That row</b> moves in full — every tab in it, and any stretch played fullscreen — so the donut and focus score above agree with what you just said, and identical activity within ±10 min follows it. Other days keep their own labels; tap them if you want them changed. The title also becomes a rule, so the same page is tagged on sight from now on.</p>
     <div id="timeline"><div class="empty">no activity logged for this day</div></div>
+  </div>
+  <div class="section hidden" id="asks-sec">
+    <h2>💬 You asked Mitthu</h2>
+    <div id="asks-box"></div>
   </div>
 </div>
 
@@ -572,6 +591,10 @@ enum DashboardHTML {
       </span>
     </div>
     <p class="hint" id="ai-status" style="margin-top:6px">&nbsp;</p>
+  </div>
+  <div class="section">
+    <h2>Storage</h2>
+    <div id="storage-box"><p class="hint">Loading…</p></div>
   </div>
   <div class="section">
     <h2>Search quality (embeddings)</h2>
@@ -844,87 +867,76 @@ function ptRender() {
   }).join('');
   const days = ['M','T','W','T','F','S','S'].map((x, i) => '<button class="pt-day" data-day="' + (i+1) + '" aria-pressed="' + d.weekdays.includes(i+1) + '">' + x + '</button>').join('');
   const pick = D.smartPick || {};
+  const opt = (k, list) => '<select data-k="' + k + '">' + list.map(([v, t]) => '<option value="' + v + '"' + (String(d[k]) === String(v) ? ' selected' : '') + '>' + t + '</option>').join('') + '</select>';
+  const btn = (act, t, id) => '<button class="btn ghost small" data-do="' + act + '"' + (id ? ' data-id="' + id + '"' : '') + '>' + t + '</button>';
+  const ctl = html => '<div class="pt-ctl">' + html + '</div>';
+  const card = (title, body) => '<div class="pt-card"><h3>' + title + '</h3>' + body + '</div>';
   document.getElementById('pet-root').innerHTML =
-    '<p class="hint" style="margin-bottom:6px">A small parrot on your desktop that knows your day from MitthuAI — deadlines in Brain, revisions, study and work time. It asks a few questions, holds you to your plans, and with AI on, decides what’s worth telling you. ' +
-      'Now: <b>' + (st.onDesktop ? 'on your desktop' : 'hidden') + '</b> · ' + mtEsc(st.blocked) + ' · ' + st.sentToday + ' said today.</p>' +
-    ptTog('visible', 'Keep ' + name + ' on the desktop', 'Still by default. Drag it anywhere — it stays there. Also in the menu bar popover.') +
-    '<div class="row" style="gap:8px;flex-wrap:wrap;margin:4px 0 10px"><button class="btn ghost small" data-do="test">Say hello</button>' +
-      (st.paused ? '<button class="btn ghost small" data-do="resume">Resume</button>' : '<button class="btn ghost small" data-do="snooze">Snooze ' + d.snooze + ' min</button><button class="btn ghost small" data-do="mute">Mute today</button>') +
-      '<button class="btn ghost small" data-do="home">Put back in its corner</button></div>' +
+    '<div class="pt-head"><span class="pt-pill">' + (st.onDesktop ? '🟢 On desktop' : '⚪️ Hidden') + '</span><span class="pt-pill">' + mtEsc(st.blocked) + '</span><span class="pt-pill">💬 ' + st.sentToday + ' today</span>' +
+      '<span style="flex:1"></span>' + btn('test', 'Say hi') + (st.paused ? btn('resume', 'Resume') : btn('snooze', 'Snooze ' + d.snooze + 'm') + btn('mute', 'Mute today')) + btn('home', 'Reset spot') + '</div>' +
+    ptTog('visible', '🦜 ' + name + ' on the desktop', 'Drag it anywhere') +
 
-    '<div class="k" style="margin:14px 0 6px">What matters most</div>' +
-    '<div class="pt-seg">' + [['auto','🤖 Auto','from your time' + (d.priority === 'auto' && D.today ? ' — now ' + D.today.priority : '')],['study','📚 Study','exams, revisions, courses'],['work','💼 Work','tasks, meetings, deliverables'],['both','⚖️ Both','study and work count']].map(([k, t, h]) =>
-      '<button data-prio="' + k + '" aria-pressed="' + (d.priority === k) + '"><b>' + t + '</b><small>' + h + '</small></button>').join('') + '</div>' +
-    '<p class="hint" style="margin-top:6px">Shapes the messages, the chart, which focus counts, and what the AI treats as important. Auto looks at the last two weeks: mostly study → Study, mostly work or coding → Work, otherwise Both.</p>' +
+    card('🎯 What matters most', '<div class="pt-seg">' + [['auto','🤖 Auto', D.today && d.priority === 'auto' ? 'now ' + D.today.priority : 'from your time'],['study','📚 Study','exams, revision'],['work','💼 Work','tasks, meetings'],['both','⚖️ Both','study + work']].map(([k, t, h]) =>
+      '<button data-prio="' + k + '" aria-pressed="' + (d.priority === k) + '"><b>' + t + '</b><small>' + mtEsc(h) + '</small></button>').join('') + '</div>') +
 
     ptToday(D.today, name) +
-    '<div class="k" style="margin:16px 0 6px">Look</div>' +
-    '<div class="ai-grid">' + ptIn('petName', 'Its name', d, 'text', 'maxlength="24"') + ptIn('name', 'It calls you', d, 'text', 'maxlength="24"') + ptSel('pet', 'Pet', pets) +
-      ptSel('position', 'Corner', {'bottom-right':'Bottom right','bottom-left':'Bottom left','top-right':'Top right','top-left':'Top left'}) +
-      ptSel('size', 'Size', {1:'Small',2:'Medium',3:'Large'}) + ptSel('surface', 'Bubble', {glass:'Liquid Glass',frost:'Frosted',solid:'Solid'}) + '</div>' +
-    ptTog('motion', 'Animate', 'Walks, plays, naps and breathes. Off = a still pet.') +
-    ptTog('tracking', 'Eyes follow the pointer', 'Needs Animate.') +
-    ptTog('reactionMotion', 'A short cheer when it speaks', 'Even when still.') +
-    ptTog('clickSummary', 'Click for today', 'Study or work time, best focus, plans, what’s due, what to revise — and ＋ Tell me.') +
-    '<div class="ai-grid">' + ptSel('clickStyle', 'Text', {terminal:'Hacker typing', instant:'Instant'}) + ptSel('clickSpeed', 'Typing speed', {fast:'Fast', normal:'Normal', slow:'Slow'}) +
-      ptIn('seconds', 'Messages stay (sec)', d, 'number', 'min="5" max="60"') + '</div>' +
 
-    '<div class="k" style="margin:16px 0 6px">Check-ins</div>' +
-    ptTog('followUps', 'Follow up on my deadlines', 'A few days before something is due — and once just after, if it’s still open — ' + name + ' asks: <i>Hey, just a follow-up — did you do this? You opened it in Gmail on 16 Dec.</i> <b>Done ✓</b> marks it done in Brain, <b>Not yet</b>, <b>Not for me</b> removes it, <b>See it</b> opens the mail or page, and <b>New date</b>: Tomorrow · In 3 days · Next week (any other date in Brain). No typing needed. Once a day per item; not held by the gap, only by pause, active hours and you being away.') +
-    '<div class="row rm-row"><label class="hint">Start</label><select data-k="followUpDays">' + [1,2,3,5,7].map(n => '<option value="' + n + '"' + (d.followUpDays === n ? ' selected' : '') + '>' + n + ' day' + (n > 1 ? 's' : '') + '</option>').join('') + '</select><span class="hint">before it’s due · at most</span>' +
-      '<select data-k="followUpsPerDay">' + [1,2,3,5].map(n => '<option' + (d.followUpsPerDay === n ? ' selected' : '') + '>' + n + '</option>').join('') + '</select><span class="hint">a day</span>' +
-      '<button class="btn ghost small" data-do="followup">Try one now</button></div>' +
-    ptTog('rewatchNudges', 'Tell me when I miss a rewatch', 'If a lecture’s revision step was reminded a day ago and not done: <i>You missed your 2nd rewatch of …</i> — <b>Rewatch</b> opens it, <b>Done ✓</b>, or <b>Skip</b> this step.') +
-    ptTog('askCategory', 'Ask what something was', 'After ' + d.askCategoryMinutes + '+ minutes today on something ' + name + ' is unsure of (Other) — or on something new, not seen in the last 30 days, even if it guessed — and no rule covers it: <i>What was it?</i> 📚 Study · 💼 Work · 🎬 Fun · Leave it. The answer re-tags today’s time and becomes a rule (see Rules).') +
-    '<div class="row rm-row"><label class="hint">After</label><select data-k="askCategoryMinutes">' + [15,30,45,60,90].map(n => '<option value="' + n + '"' + (d.askCategoryMinutes === n ? ' selected' : '') + '>' + n + ' min</option>').join('') + '</select><span class="hint">on one thing</span></div>' +
-    ptTog('announceNew', 'Tell me the moment something new lands in Brain', 'A deadline found in a mail, page or chat — or by the AI — is said right away, with its source a click away. Not held by the gap, daily limit or active hours; only by pause. Things you add yourself aren’t repeated.') +
-    '<div class="row rm-row"><label class="hint">Remind me before meetings</label><select data-k="meetingLead">' + [[0,'Off'],[5,'5 min'],[10,'10 min'],[15,'15 min'],[30,'30 min']].map(([v,t]) => '<option value="' + v + '"' + (d.meetingLead === v ? ' selected' : '') + '>' + t + '</option>').join('') + '</select><span class="hint">before it starts — meetings just happen, so no “did you do it?” after; it closes in Brain 3 h after the start</span></div>' +
-    ptTog('eveningRound', 'End-of-day round', 'Half an hour before your day usually ends — now about <b>' + mtEsc(D.dayEnd || '') + '</b> — ' + name + ' looks at your day and goes through everything still on its mind, one by one: overdue, due this week, rewatches, items it’s unsure of. Each: <i>Done ✓</i>, <i>Next ›</i>, <i>See it</i>, a new date, or <i>Stop</i>.') +
-    '<div class="row" style="gap:8px;margin:4px 0 8px"><button class="btn ghost small" data-do="round">Start tonight’s round now</button></div>' +
-    ptTog('recaps', 'Weekly and monthly recaps', 'Sunday evening (or Monday morning): your week. The last day of the month: your month. Time on what matters vs. the one before, deadlines and rewatches done, the best day — and with AI on, what you achieved and one thing for next time.') +
-    '<div class="row" style="gap:8px;margin:4px 0 8px"><button class="btn ghost small" data-do="recap" data-id="week">Show this week’s recap</button><button class="btn ghost small" data-do="recap" data-id="month">Show this month’s</button></div>' +
-    (D.lastRecap && D.lastRecap.text ? '<p class="hint">Last recap: ' + mtEsc(D.lastRecap.text) + '</p>' : '') +
-    ptTog('askVideos', 'Ask me about videos', 'A video you watched for 5+ minutes that no rule has settled: <i>Was it study, work or fun?</i> One click. <b>Study</b> keeps (or adds) rewatch reminders; <b>Work</b> and <b>Fun</b> cancel them. It also re-tags that video’s time on the Story page and remembers the title. Up to 3 a day. You can still tag any row by hand on the dashboard.') +
-    ptTog('askUnsure', 'Ask me only when unsure', 'Exam dates and work deadlines come in by themselves from what you read. When ' + name + ' isn’t sure — a date that reads two ways, or one the AI flags — it asks once: <i>Yes, right</i> · <i>Not mine</i> · <i>See it</i> · or a new date.') +
-    ptTog('askQuestions', 'My own check-in questions', 'Off by default. Turn on to have ' + name + ' ask the questions below (next exam, today’s plan…). Exams, deadlines and tasks you tell it go to Brain with the usual reminders; study and work times become plans it holds you to.') +
-    '<div class="row rm-row"><label class="hint">At most</label>' + '<select data-k="questionsPerDay">' + [1,2,3,4].map(n => '<option' + (d.questionsPerDay === n ? ' selected' : '') + '>' + n + '</option>').join('') + '</select><span class="hint">a day</span>' +
-      '<button class="btn ghost small" data-do="question">Ask one now</button></div>' +
-    '<details class="rm-how"><summary>Questions (' + d.questions.length + ')</summary>' + questions + '</details>' +
-    ptTog('planNudges', 'Hold me to my plans', 'At the start of a study or work time, if you drift to videos or chat for 10 of 15 minutes, and a short recap at the end. These come like reminders — the gap and daily limit don’t hold them.') +
-    '<details class="rm-how"' + ((D.memory || []).length ? '' : '') + '><summary>What ' + name + ' knows (' + (D.memory || []).length + ')</summary>' +
-      (memory || '<p class="hint">Nothing yet — answer a question, or click ' + name + ' → ＋ Tell me.</p>') + '</details>' +
+    card('💬 Check-ins',
+      ptTog('followUps', '🔁 Deadline follow-ups', '“Done yet?” around the due date') +
+      ctl(opt('followUpDays', [1,2,3,5,7].map(n => [n, n + 'd before']).concat([])) + opt('followUpsPerDay', [1,2,3,5].map(n => [n, n + ' a day'])) + btn('followup', 'Try')) +
+      ptTog('announceNew', '📥 New in Brain', 'Told the moment it arrives') +
+      '<div class="toggle-row"><div><b>📅 Meetings</b><div class="hint">A heads-up before it starts</div></div>' + opt('meetingLead', [[0,'Off'],[5,'5 min'],[10,'10 min'],[15,'15 min'],[30,'30 min']]) + '</div>' +
+      ptTog('eveningRound', '🌙 Evening round', 'Pending items, one by one · ~' + mtEsc((D.dayEnd || '').split(' (')[0])) +
+      ctl(btn('round', 'Start now')) +
+      ptTog('recaps', '🏆 Weekly & monthly wins', 'What you achieved') +
+      ctl(btn('recap', 'This week', 'week') + btn('recap', 'This month', 'month')) +
+      ptTog('rewatchNudges', '📼 Missed rewatch', 'A nudge to rewatch') +
+      ptTog('askVideos', '🎬 Videos', 'Study, work or fun? One click') +
+      ptTog('askCategory', '🤔 What was this?', 'After long time on something new') +
+      ctl(opt('askCategoryMinutes', [15,30,45,60,90].map(n => [n, n + ' min']))) +
+      ptTog('askUnsure', '❓ When unsure', 'Checks an unclear date') +
+      ptTog('planNudges', '⏱ Keep me on plan', 'During your study/work times') +
+      ptTog('askQuestions', '📝 My own questions', 'Next exam, today’s plan…') +
+      ctl(opt('questionsPerDay', [1,2,3,4].map(n => [n, n + ' a day'])) + btn('question', 'Ask one')) +
+      '<details class="rm-how"><summary>Questions (' + d.questions.length + ')</summary>' + questions + '</details>' +
+      '<details class="rm-how"><summary>What ' + name + ' knows (' + (D.memory || []).length + ')</summary>' + (memory || '<p class="hint">Nothing yet.</p>') + '</details>') +
 
-    '<div class="k" style="margin:16px 0 6px">Messages</div>' +
-    ptTog('talk', name + ' speaks up', 'Its own messages about your day, below.') +
-    ptTog('handlesReminders', 'Reminders from Brain come from ' + name, 'Instead of notification banners; banners come back whenever it’s hidden. Reminders always come on time — no gap, limit or active hours; only quiet hours in Deadlines & reminders.') +
-    '<details class="rm-how"><summary>Messages (' + d.messages.length + ')</summary><p class="hint">Fields: ' + D.tokens.split(' ').map(t => '<code>{' + t + '}</code>').join(' ') + '</p>' + msgs + '</details>' +
-    '<details class="rm-how"><summary>When ' + name + ' may speak on its own</summary>' +
-      '<div class="pt-days">' + days + '</div>' +
-      '<div class="ai-grid">' + ptIn('start', 'From', d, 'time') + ptIn('end', 'Until', d, 'time') + ptIn('gap', 'Gap between (min)', d, 'number', 'min="5" max="360"') +
-        ptIn('limit', 'Per day (0 = no limit)', d, 'number', 'min="0" max="30"') + ptIn('snooze', 'Snooze (min)', d, 'number', 'min="5" max="240"') + ptIn('idleMinutes', 'Away after (min)', d, 'number', 'min="1" max="120"') + '</div>' +
-      ptTog('idle', 'Wait while I’m away', '') + '</details>' +
+    card('🎨 Look',
+      '<div class="ai-grid">' + ptIn('petName', 'Its name', d, 'text', 'maxlength="24"') + ptIn('name', 'Calls you', d, 'text', 'maxlength="24"') + ptSel('pet', 'Pet', pets) +
+        ptSel('position', 'Corner', {'bottom-right':'Bottom right','bottom-left':'Bottom left','top-right':'Top right','top-left':'Top left'}) +
+        ptSel('size', 'Size', {1:'Small',2:'Medium',3:'Large'}) + ptSel('surface', 'Bubble', {glass:'Liquid Glass',frost:'Frosted',solid:'Solid'}) +
+        ptSel('clickStyle', 'Card text', {terminal:'Typing', instant:'Instant'}) + ptSel('clickSpeed', 'Speed', {fast:'Fast', normal:'Normal', slow:'Slow'}) +
+        ptIn('seconds', 'Stays (sec)', d, 'number', 'min="5" max="60"') + '</div>' +
+      ptTog('motion', '🐾 Animate', 'Walks, naps, plays') +
+      ptTog('tracking', '👀 Eyes follow pointer', 'Needs Animate') +
+      ptTog('reactionMotion', '🎉 Cheer when it speaks', '') +
+      ptTog('clickSummary', '👆 Click for today', 'Double-click to ask anything')) +
 
-    '<div class="k" style="margin:16px 0 6px">Smart notifications (AI)</div>' +
-    '<p class="hint" style="margin-bottom:6px">How data goes to the AI: a short <b>summary</b> of your day (totals, plans, deadline titles — never screen text, never chat names) to the AI set in General → AI, at most every few hours and only when something changed; and, if you allow it, the <b>new lines</b> captured since the last read that look like they carry a date — best on a local model, where nothing leaves this Mac. Every exchange, word for word, is in the Log.</p>' +
-    ptTog('smart', 'Use AI', 'Decides what’s worth saying, which deadlines are real, and reads your answers.') +
-    '<p class="hint" style="margin:4px 0 8px">Uses the AI from <a href="#" onclick="setPane(\'general\');return false">General → AI</a>: <b>' + mtEsc(D.aiName || 'not set') + '</b>' + (D.aiReady ? ' ✓' : ' — not set up yet') + '. Change it there; everything uses the same one.</p>' +
-    '<div class="ai-grid">' + ptSel('smartEvery', 'Check at most every', {30:'30 min',60:'1 hour',120:'2 hours',180:'3 hours',240:'4 hours',360:'6 hours'}) + '</div>' +
-    ptTog('smartReminders', 'Read each reminder first', 'It rewords it, marks the important ones, and says why.') +
-    ptTog('smartSkipNoise', 'Hold back reminders it calls noise', 'They stay in the Log with “It matters” to undo.') +
-    ptTog('scanText', 'Find deadlines in what I read', 'Every so often, only the lines captured since the last read, only from the places switched on in Deadlines & reminders, only lines with a date or deadline word (40 at most). What it finds goes to Brain like any other deadline.') +
-    '<div class="ai-grid">' + ptSel('scanEvery', 'Read every', {30:'30 min',60:'1 hour',120:'2 hours',240:'4 hours'}) + '</div>' +
-    ptTog('aiWrites', 'Let the AI write ' + name + '’s questions', 'About once an hour it writes the follow-ups, rewatch nudges, video questions and checks that may come up — clear enough that you read them and know at once what they’re about — and stores them. When the moment comes, the line is ready. Without AI, the plain wording is used.') +
-    '<details class="rm-how"><summary>Lines written ahead (' + (D.lines || []).length + ')</summary>' +
-      ((D.lines || []).map(l => '<div class="pt-mem"><div><span class="hint">' + mtEsc(l.key) + ' · ' + ptWhen(l.created_ts) + '</span><br>' + mtEsc(l.text) + '</div></div>').join('') || '<p class="hint">None yet.</p>') +
-      '<button class="btn ghost small" data-do="prepare" style="margin-top:6px">Write them now</button></details>' +
-    '<div class="k" style="margin:12px 0 6px">About me, for the AI</div>' +
-    '<textarea data-k="aiContext" rows="3" maxlength="800" placeholder="e.g. Preparing for GATE 2027. IITM BS student. StudyWell and MitthuAI are my own coding projects (work). Data Science videos are study.">' + mtEsc(d.aiContext) + '</textarea>' +
-    '<p class="hint">Every AI request gets this, plus a fixed glossary of what MitthuAI’s numbers mean, plus your own tags. Kept on this Mac; edit anytime.</p>' +
-    '<details class="rm-how"><summary>What the AI is told, word for word</summary><pre class="pt-pre">' + mtEsc(D.aiTold || '') + '</pre></details>' +
-    (pick.at ? '<p class="hint">Last check: ' + (pick.say ? '“' + mtEsc(pick.say) + '”' : 'nothing worth saying') + (pick.why ? ' — ' + mtEsc(pick.why) : '') + '</p>' : '') +
-    '<div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn ghost small" data-do="smart">Ask now</button><button class="btn ghost small" data-do="scan">Read new text now</button><span class="hint" id="pt-smart-out"></span></div>' +
+    card('🗣 Messages',
+      ptTog('talk', '💡 Speaks up', 'Its own tips about your day') +
+      ptTog('handlesReminders', '⏰ Says Brain reminders', 'Instead of banners') +
+      '<details class="rm-how"><summary>Messages (' + d.messages.length + ')</summary><p class="hint">' + D.tokens.split(' ').map(t => '<code>{' + t + '}</code>').join(' ') + '</p>' + msgs + '</details>' +
+      '<details class="rm-how"><summary>When it may speak</summary><div class="pt-days">' + days + '</div>' +
+        '<div class="ai-grid">' + ptIn('start', 'From', d, 'time') + ptIn('end', 'Until', d, 'time') + ptIn('gap', 'Gap (min)', d, 'number', 'min="5" max="360"') +
+        ptIn('limit', 'Per day', d, 'number', 'min="0" max="30"') + ptIn('snooze', 'Snooze (min)', d, 'number', 'min="5" max="240"') + ptIn('idleMinutes', 'Away after (min)', d, 'number', 'min="1" max="120"') + '</div>' +
+        ptTog('idle', 'Wait while I’m away', '') + '</details>') +
 
-    '<details class="rm-how" id="pt-logbox" style="margin-top:14px"><summary><b>Log</b> — every message, question and AI exchange, by date</summary><div id="pet-log"><p class="hint">Loading…</p></div></details>' +
+    card('✨ AI',
+      ptTog('smart', '🧠 Use AI', mtEsc(D.aiName || 'not set') + (D.aiReady ? ' ✓' : ' — set it up') + ' · <a href="#" onclick="setPane(\'general\');return false">change</a>') +
+      ctl('<span class="hint">Check every</span>' + opt('smartEvery', [[30,'30 min'],[60,'1 h'],[120,'2 h'],[180,'3 h'],[240,'4 h'],[360,'6 h']]) + btn('smart', 'Check now')) +
+      ptTog('smartReminders', '✍️ Reword reminders', 'Clearer, with why it matters') +
+      ptTog('smartSkipNoise', '🤫 Hold back noise', 'Undo anytime in the Log') +
+      ptTog('scanText', '🔎 Find deadlines in what I read', 'Only new lines with a date') +
+      ctl('<span class="hint">Read every</span>' + opt('scanEvery', [[30,'30 min'],[60,'1 h'],[120,'2 h'],[240,'4 h']]) + btn('scan', 'Read now')) +
+      ptTog('aiWrites', '🪄 Write questions ahead', 'Ready when the moment comes') +
+      '<div class="k" style="margin:12px 0 6px">About me</div>' +
+      '<textarea data-k="aiContext" rows="2" maxlength="800" placeholder="e.g. GATE 2027 · IITM BS · StudyWell is my project">' + mtEsc(d.aiContext) + '</textarea>' +
+      (pick.at ? '<p class="hint">Last: ' + (pick.say ? '“' + mtEsc(pick.say) + '”' : 'nothing worth saying') + '</p>' : '') +
+      '<span class="hint" id="pt-smart-out"></span>' +
+      '<details class="rm-how"><summary>Lines written ahead (' + (D.lines || []).length + ')</summary>' +
+        ((D.lines || []).map(l => '<div class="pt-mem"><div><span class="hint">' + ptWhen(l.created_ts) + '</span><br>' + mtEsc(l.text) + '</div></div>').join('') || '<p class="hint">None yet.</p>') + btn('prepare', 'Write now') + '</details>' +
+      '<details class="rm-how"><summary>What the AI is told</summary><pre class="pt-pre">' + mtEsc(D.aiTold || '') + '</pre></details>' +
+      '<details class="rm-how" id="pt-logbox"><summary>Log</summary><div id="pet-log"><p class="hint">Loading…</p></div></details>') +
     '<p class="hint" id="pt-status" style="margin-top:8px">&nbsp;</p>';
   document.getElementById('pt-logbox').addEventListener('toggle', e => { if (e.target.open) ptLoadLog(); });
   ptSync();
@@ -1357,7 +1369,17 @@ function shiftDay(n) {
   loadToday();
 }
 
+async function loadAsks() {
+  let r; try { r = await api('/api/mitthu/asks'); } catch (e) { return; }
+  const sec = document.getElementById('asks-sec'), box = document.getElementById('asks-box');
+  if (!sec || !r.rows.length) return;
+  sec.classList.remove('hidden');
+  box.innerHTML = r.rows.slice(0, 8).map(x => '<div class="ask-row"><div class="ask-q">' + esc((x.title || '').replace(/^You asked: /, '')) +
+    '<span class="hint">' + new Date(x.ts * 1000).toLocaleString([], {weekday:'short', hour:'numeric', minute:'2-digit'}) + (x.ms ? ' · ' + (x.ms / 1000).toFixed(1) + ' s' : '') + '</span></div>' +
+    (x.said ? '<div class="ask-a">' + esc(x.said) + '</div>' : '<div class="ask-a ask-err">No answer — ' + esc(x.error || 'the model didn’t reply') + '</div>') + '</div>').join('');
+}
 async function loadToday() {
+  loadAsks();
   const el = document.getElementById('daypick');
   if (!el.value) el.value = todayStr();
   document.getElementById('digest-box').classList.add('hidden');
@@ -2042,6 +2064,7 @@ function gcalUrl(it) {
 function exportICS() { location.href = '/api/calendar.ics?token=' + encodeURIComponent(TOKEN); }
 
 async function loadSettings() {
+  loadStorage();
   const s = await api('/api/status');
   document.getElementById('set-paused').checked = s.paused;
   document.getElementById('set-text').checked = s.capture_text;
@@ -2126,6 +2149,32 @@ async function saveReminders() {
   await api('/api/settings', {method:'POST', body: JSON.stringify(body)});
   await loadSettings();
   v('rm-status').textContent = 'Saved. Timing changes apply to open items’ upcoming reminders too.';
+}
+async function loadStorage() {
+  const box = document.getElementById('storage-box'); if (!box) return;
+  let r; try { r = await api('/api/storage'); } catch (e) { box.innerHTML = '<p class="hint">Could not load.</p>'; return; }
+  const mb = b => (b / 1048576).toFixed(0) + ' MB';
+  const since = t => t ? new Date(t * 1000).toLocaleDateString(undefined, {day:'numeric', month:'short', year:'numeric'}) : '—';
+  box.innerHTML = '<div class="pt-head"><span class="pt-pill">💾 ' + mb(r.bytes) + '</span><span class="pt-pill">📝 ' + r.chunks.toLocaleString() + ' text captures since ' + since(r.chunksSince) + '</span><span class="pt-pill">🦜 ' + r.log.toLocaleString() + ' log rows</span></div>' +
+    '<div class="toggle-row"><div><b>🧹 Captured text</b><div class="hint">Most of the space. Activity, Brain and Story stay.</div></div>' +
+      '<div class="row" style="gap:6px"><select id="st-days">' + [[15,'Older than 15 days'],[30,'Older than 30 days'],[60,'Older than 60 days'],[90,'Older than 90 days']].map(([v,t]) =>
+        '<option value="' + v + '"' + (v === 30 ? ' selected' : '') + '>' + t + ' (' + (r.older[v] || 0).toLocaleString() + ')</option>').join('') + '</select>' +
+      '<button class="btn small" onclick="cleanStorage(\'text\', +document.getElementById(\'st-days\').value)">Clean</button></div></div>' +
+    '<div class="toggle-row"><div><b>🦜 Mitthu log</b><div class="hint">Reminders and AI checks older than 15 days. Your questions stay.</div></div>' +
+      '<button class="btn small" onclick="cleanStorage(\'log\', 15)">Clean</button></div>' +
+    '<p class="hint" id="st-out">&nbsp;</p>';
+}
+async function cleanStorage(what, days) {
+  const msg = what === 'text' ? 'Delete captured screen text older than ' + days + ' days? Search won’t find it any more. This can’t be undone.' : 'Clean Mitthu’s log older than 15 days?';
+  if (!confirm(msg)) return;
+  const out = document.getElementById('st-out');
+  out.textContent = '🧹 Cleaning… on a big database this can take a minute or two. Keep this page open.';
+  document.querySelectorAll('#storage-box button').forEach(b => b.disabled = true);
+  try {
+    const r = await api('/api/storage', {method:'POST', body: JSON.stringify({what, days})});
+    await loadStorage();
+    document.getElementById('st-out').textContent = '✓ Removed ' + r.removed.toLocaleString() + ' · ' + (r.before / 1048576).toFixed(0) + ' MB → ' + (r.after / 1048576).toFixed(0) + ' MB';
+  } catch (e) { out.textContent = 'Cleaning failed — try again.'; document.querySelectorAll('#storage-box button').forEach(b => b.disabled = false); }
 }
 function aiShowProvider(p) {
   document.querySelectorAll('.ai-api, .ai-api-btns').forEach(el => el.style.display = p === 'claude' ? 'none' : '');
