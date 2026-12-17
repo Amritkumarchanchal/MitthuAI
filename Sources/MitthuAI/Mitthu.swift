@@ -423,12 +423,6 @@ private struct AskView: View {
                         }
                     }
                 }.font(.system(size: 13, weight: .medium, design: .rounded)).textSelection(.enabled)
-                ForEach(model.items.indices, id: \.self) { i in
-                    let it = model.items[i]
-                    Button(action: { if let id = it.factId { openItem(id) } }) {
-                        HStack(spacing: 6) { Text("↗︎"); Text(it.title).lineLimit(1); Spacer(); Text(it.tag).foregroundColor(mint) }
-                    }.font(.system(size: 12, weight: .medium, design: .rounded)).foregroundColor(.white.opacity(0.9))
-                }
             } else if !model.error.isEmpty {
                 Text(model.error).font(.system(size: 12.5, design: .rounded)).foregroundColor(.orange)
                     .fixedSize(horizontal: false, vertical: true)

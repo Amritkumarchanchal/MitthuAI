@@ -1618,13 +1618,38 @@ final class MitthuBrain {
         }
         let answer = points.joined(separator: "\n")
         let greeting = clean(r.answer?["greeting"] as? String ?? "")
-        let ids = MitthuBrain.ids(r.answer?["ids"])
-        let items: [(id: Int64, title: String, url: String)] = ids.prefix(4).compactMap { id in
-            guard let f = store.db.query("SELECT title, url FROM facts WHERE id = ?", [id]).first else { return nil }
-            return (id, shortTitle(id, f.str("title")), ReminderScheduler.bestLink(f.str("url"), title: f.str("title"), store: store))
+        var ids = MitthuBrain.ids(r.answer?["ids"])
+        // The AI named an item but gave no id ("Register by Tue 12 Jan; Harvard"):
+        // find it among the items it was shown, by the words of its title.
+        let candidates: [(id: Int64, title: String)] = s.deadlines.map { ($0.id, $0.title) } +
+            later.map { (Int64($0.int("id")), shortTitle(Int64($0.int("id")), $0.str("title"))) }
+        let said = (greeting + " " + answer).lowercased()
+        let common: Set<String> = ["deadline", "register", "registration", "application", "apply", "submit", "submission", "form", "meeting",
+                                   "seminar", "due", "today", "tomorrow", "week", "plan", "with", "from", "your", "the", "and", "for", "day"]
+        for c in candidates where !ids.contains(c.id) {
+            let words = Set(c.title.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
+                .filter { $0.count >= 3 && !common.contains($0) })
+            let hits = words.filter { said.contains($0) }.count
+            if hits >= 2 || (hits >= 1 && words.count <= 2) { ids.append(c.id) }
         }
+        let f2 = DateFormatter(); f2.dateFormat = "EEE d MMM, h:mm a"
+        var links: [[String: Any]] = []
+        let items: [(id: Int64, title: String, url: String)] = ids.prefix(6).compactMap { id in
+            guard let f = store.db.query("SELECT title, url, source, due_ts, kind FROM facts WHERE id = ?", [id]).first else { return nil }
+            let url = ReminderScheduler.bestLink(f.str("url"), title: f.str("title"), store: store)
+            let title = shortTitle(id, f.str("title"))
+            let src = ReminderScheduler.splitSource(f.str("source"))
+            links.append(["id": id, "title": title, "full": MitthuBrain.plain(f.str("title")), "url": url, "kind": f.str("kind"),
+                          "due": f.double("due_ts") > 0 ? f2.string(from: Date(timeIntervalSince1970: f.double("due_ts"))) : "",
+                          "from": src.app + (src.place.isEmpty ? "" : " · " + String(src.place.prefix(60)))])
+            return (id, title, url)
+        }
+        // Kept for the dashboard (Settings → 💬 Asked): the points and, for each
+        // item the answer is about, where it came from.
+        var dec: [String: Any] = r.answer ?? [:]
+        dec["links"] = links; dec["points"] = answer.components(separatedBy: "\n"); dec["greeting"] = greeting
         log("ask", title: "You asked: \(q.prefix(80))", said: (greeting.isEmpty ? "" : greeting + "\n") + answer, provider: r.provider, input: user, output: r.raw,
-            decision: r.answer, error: answer.isEmpty ? (r.error ?? "No answer") : nil, ms: r.ms, factId: items.first?.id)
+            decision: dec, error: answer.isEmpty ? (r.error ?? "No answer") : nil, ms: r.ms, factId: items.first?.id)
         return (answer, greeting, items, answer.isEmpty ? (r.error ?? "The model didn't answer — try again.") : nil)
     }
 

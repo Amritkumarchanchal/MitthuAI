@@ -145,8 +145,11 @@ enum DashboardHTML {
   .pt-ctl select { width:auto; padding:4px 8px; font-size:12px; }
   .pt-head { display:flex; gap:6px; align-items:center; flex-wrap:wrap; margin-bottom:8px; }
   .pt-pill { font-size:12px; padding:4px 10px; border-radius:999px; background:var(--panel2); border:1px solid var(--line); }
-  #pet-root a, #ins-root a, .ins-item a { color:var(--text); text-decoration:underline; text-decoration-color:rgba(255,255,255,.35); text-underline-offset:2px; }
-  #pet-root a:hover, #ins-root a:hover { color:var(--accent2); }
+  #pet-root a, #ins-root a, #asked-root a, .ins-item a { color:var(--text); text-decoration:underline; text-decoration-color:rgba(255,255,255,.35); text-underline-offset:2px; }
+  #pet-root a:hover, #ins-root a:hover, #asked-root a:hover { color:var(--accent2); }
+  .ask-greet { font-weight:700; margin:2px 0 4px; }
+  .ask-srcs { border-top:1px solid var(--line); margin-top:8px; }
+  .ask-src { font-size:13px; margin:3px 0; }
   .ins-week { font-size:13px; font-weight:700; margin:18px 0 2px; color:var(--text); border-bottom:1px solid var(--line); padding-bottom:4px; }
   .ins-card { background:var(--panel2); border:1px solid var(--line); border-radius:12px; padding:10px 14px; margin:6px 0; font-size:13.5px; }
   .ins-top { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:4px; }
@@ -583,7 +586,7 @@ enum DashboardHTML {
 </div>
 
 <div id="view-settings" class="hidden">
-  <div class="set-sub"><button id="set-sub-general" onclick="setPane('general')">General</button><button id="set-sub-pet" onclick="setPane('pet')">🦜 Pet</button><button id="set-sub-insights" onclick="setPane('insights')">✨ Insights</button></div>
+  <div class="set-sub"><button id="set-sub-general" onclick="setPane('general')">General</button><button id="set-sub-pet" onclick="setPane('pet')">🦜 Pet</button><button id="set-sub-insights" onclick="setPane('insights')">✨ Insights</button><button id="set-sub-asked" onclick="setPane('asked')">💬 Asked</button></div>
   <div class="section">
     <h2>Capture</h2>
     <div class="toggle-row"><div><b>Pause tracking</b><div class="hint">Stops all logging until resumed.</div></div><input type="checkbox" id="set-paused" onchange="saveSettings()"></div>
@@ -680,6 +683,11 @@ enum DashboardHTML {
     <div class="row rm-row"><label class="rm-chk inline"><input type="checkbox" id="rm-rev" onchange="saveReminders()"><span><b>Revision reminders for study videos</b></span></label>
       <span class="hint">after</span><input type="text" id="rm-revdays" style="max-width:140px" onchange="saveReminders()"><span class="hint">days</span></div>
     <p class="hint" id="rm-status" style="margin-top:8px">&nbsp;</p>
+  </div>
+  <div class="section hidden" id="sec-asked">
+    <h2>💬 Asked — every question, its answer and its sources</h2>
+    <div class="row" style="gap:8px;margin-bottom:10px"><input type="text" id="asked-q" placeholder="Search questions and answers…" oninput="renderAsked()" style="max-width:320px"></div>
+    <div id="asked-root"><p class="hint">Loading…</p></div>
   </div>
   <div class="section hidden" id="sec-insights">
     <h2>✨ Insights — what the AI worked out</h2>
@@ -794,12 +802,40 @@ function show(tab) {
 
 // Settings has two panes: General (everything else) and Pet. The choice is remembered.
 function setPane(p) {
-  if (!['general', 'pet', 'insights'].includes(p)) p = 'general';
+  if (!['general', 'pet', 'insights', 'asked'].includes(p)) p = 'general';
   localStorage.setItem('setPane', p);
-  const paneOf = id => id === 'sec-pet' ? 'pet' : id === 'sec-insights' ? 'insights' : 'general';
+  const paneOf = id => id === 'sec-pet' ? 'pet' : id === 'sec-insights' ? 'insights' : id === 'sec-asked' ? 'asked' : 'general';
   document.querySelectorAll('#view-settings > .section').forEach(sec => sec.classList.toggle('hidden', paneOf(sec.id) !== p));
-  ['general', 'pet', 'insights'].forEach(x => document.getElementById('set-sub-' + x).classList.toggle('active', x === p));
+  ['general', 'pet', 'insights', 'asked'].forEach(x => document.getElementById('set-sub-' + x).classList.toggle('active', x === p));
   if (p === 'insights') loadInsights();
+  if (p === 'asked') loadAsked();
+}
+
+// ---- Settings → 💬 Asked: questions, answers and the sources behind them ----
+let askedRows = [];
+async function loadAsked() {
+  try { askedRows = (await api('/api/mitthu/asks?limit=300')).rows; } catch (e) { askedRows = []; }
+  renderAsked();
+}
+function renderAsked() {
+  const root = document.getElementById('asked-root'); if (!root) return;
+  const q = (document.getElementById('asked-q').value || '').toLowerCase();
+  const rows = askedRows.filter(x => !q || ((x.title || '') + ' ' + (x.said || '')).toLowerCase().includes(q));
+  let html = '', lastDay = '';
+  rows.forEach(x => {
+    const day = new Date(x.ts * 1000).toLocaleDateString(undefined, {weekday:'long', day:'numeric', month:'short'});
+    if (day !== lastDay) { lastDay = day; html += '<div class="pt-day-h">' + day + '</div>'; }
+    const lines = (x.said || '').split('\n').filter(Boolean);
+    const links = (x.links || []).map(l => '<div class="ask-src">↗ ' + (l.url ? '<a href="' + mtEsc(l.url) + '" target="_blank" rel="noopener">' + mtEsc(l.title) + '</a>' : mtEsc(l.title)) +
+      (l.due ? ' <span class="pt-tag">' + mtEsc(l.due) + '</span>' : '') + (l.from ? ' <span class="hint">· from ' + mtEsc(l.from) + '</span>' : '') +
+      (l.full && l.full !== l.title ? '<div class="hint" style="margin-left:18px">' + mtEsc(l.full) + '</div>' : '') + '</div>').join('');
+    html += '<div class="ins-card"><div class="ins-top"><b>' + mtEsc((x.title || '').replace(/^You asked: /, '')) + '</b>' +
+      '<span class="hint" style="margin-left:auto">' + hm(x.ts) + (x.ms ? ' · ' + (x.ms / 1000).toFixed(1) + ' s' : '') + (x.provider ? ' · ' + mtEsc(x.provider) : '') + '</span></div>' +
+      (lines.length ? lines.map((l, i) => '<div class="' + (i === 0 && !/^\p{Extended_Pictographic}/u.test(l) ? 'ask-greet' : 'ins-text') + '">' + mtEsc(l) + '</div>').join('')
+                    : '<div class="ins-text ask-err">No answer — ' + mtEsc(x.error || 'the model didn’t reply') + '</div>') +
+      (links ? '<div class="ask-srcs"><div class="k" style="margin:8px 0 4px">Sources</div>' + links + '</div>' : '') + '</div>';
+  });
+  root.innerHTML = html || '<p class="hint">' + (q ? 'Nothing matches.' : 'Double-click the parrot and ask anything — every question lands here with its sources.') + '</p>';
 }
 
 // ---- Settings → ✨ Insights: everything the AI worked out, over time -------

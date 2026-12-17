@@ -155,7 +155,23 @@ final class Api {
             return ("200 OK", ct, Api.json(["rows": rows]), [:])
 
         case ("GET", "/api/mitthu/asks"):
-            let rows = store.db.query("SELECT ts, title, said, error, ms, provider FROM mitthu_log WHERE kind = 'ask' ORDER BY ts DESC LIMIT 20")
+            let limit = min(500, Int(req.query["limit"] ?? "") ?? 20)
+            let rows = store.db.query("SELECT ts, title, said, error, ms, provider, decision, fact_id FROM mitthu_log WHERE kind = 'ask' ORDER BY ts DESC LIMIT ?", [limit])
+                .map { r -> [String: Any] in
+                    var r = r
+                    let d = AIStory.parse(r["decision"] as? String ?? "") ?? [:]
+                    var links = d["links"] as? [[String: Any]] ?? []
+                    // Older questions saved only an id: look it up now.
+                    if links.isEmpty, let fid = r["fact_id"] as? Int, fid > 0,
+                       let f = store.db.query("SELECT title, url, source FROM facts WHERE id = ?", [fid]).first {
+                        links = [["id": fid, "title": MitthuBrain.shared.shortTitle(Int64(fid), f.str("title")),
+                                  "url": ReminderScheduler.bestLink(f.str("url"), title: f.str("title"), store: store),
+                                  "from": ReminderScheduler.splitSource(f.str("source")).app]]
+                    }
+                    r["links"] = links
+                    r.removeValue(forKey: "decision")
+                    return r
+                }
             return ("200 OK", ct, Api.json(["rows": rows]), [:])
 
         case ("GET", "/api/mitthu/claude"):
