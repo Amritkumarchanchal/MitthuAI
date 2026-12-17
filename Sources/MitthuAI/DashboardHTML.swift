@@ -122,6 +122,9 @@ enum DashboardHTML {
   .ai-ask { display:flex; justify-content:space-between; align-items:center; gap:12px; }
   .ai-h { font-size:17px; margin:8px 0 10px; }
   .ai-next { margin-top:10px; font-size:13.5px; padding-top:10px; border-top:1px solid var(--line); }
+  .br-bar { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:10px; }
+  .br-bar select { width:auto; padding:6px 10px; font-size:12.5px; }
+  .br-chips { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:10px; }
   .mt-tabs { display:flex; align-items:center; gap:6px; margin-bottom:8px; }
   .mt-tabs button { background:transparent; border:1px solid var(--line); color:var(--dim); border-radius:999px; padding:5px 12px; font-size:12.5px; cursor:pointer; }
   .mt-tabs button.active { background:var(--panel2); color:var(--text); border-color:var(--accent); }
@@ -483,8 +486,26 @@ enum DashboardHTML {
     </div>
     <p class="hint" style="margin-top:6px">Pick a date and (optionally) a time — you'll get the reminder at that exact time; without a time it defaults to 9:00 AM.</p>
   </div>
-  <div class="section"><h2>Open items</h2><div id="facts"><div class="empty">nothing here yet — bills and deadlines you see on screen appear automatically</div></div></div>
-  <div class="section"><h2>Upcoming reminders</h2><div id="reminders"><div class="empty">no reminders scheduled</div></div></div>
+  <div class="section"><h2>⏰ Upcoming reminders</h2><div id="reminders"><div class="empty">no reminders scheduled</div></div></div>
+  <div class="section">
+    <div class="br-bar"><h2 style="margin:0">Open items <span class="hint" id="br-count"></span></h2><span style="flex:1"></span>
+      <select id="br-sort" onchange="brSort=this.value;renderBrain()">
+        <option value="smart">✨ Smart: overdue, soon, then the rest</option>
+        <option value="due">⏰ Due date</option>
+        <option value="new">🆕 Newest first</option>
+        <option value="old">🗂 Oldest first</option>
+        <option value="kind">🏷 By type</option>
+      </select>
+      <select id="br-remove" onchange="brRemove(this)">
+        <option value="">🗑 Remove…</option>
+        <option value="10">Top 10 shown</option>
+        <option value="20">Top 20 shown</option>
+        <option value="all">All shown</option>
+      </select>
+    </div>
+    <div class="br-chips" id="br-chips"></div>
+    <div id="facts"><div class="empty">nothing here yet — bills and deadlines you see on screen appear automatically</div></div>
+  </div>
 </div>
 
 <div id="view-history" class="hidden">
@@ -1626,12 +1647,52 @@ async function loadBrain() {
   renderBrain();
 }
 
+// Brain: sort, filter by type, and remove many at once.
+let brSort = 'smart', brKind = '';
+const brKinds = [['', 'All'], ['deadline', '⏰ Deadlines'], ['bill', '💳 Bills'], ['meeting', '📅 Meetings'], ['task', '✅ Tasks'], ['watched', '🎬 Videos'], ['review', '❓ Unsure'], ['other', '📌 Other']];
+function brMatch(f, k) {
+  if (!k) return true;
+  if (k === 'review') return !!f.needs_review;
+  if (k === 'other') return !['deadline','bill','meeting','task','watched'].includes(f.kind);
+  return f.kind === k;
+}
+function brShown() {
+  const now = Date.now() / 1000;
+  const list = lastBrain.facts.filter(f => brMatch(f, brKind));
+  const due = f => f.due_ts || 9e12;
+  const smartGroup = f => f.kind === 'watched' ? 5 : f.needs_review ? 2 : !f.due_ts ? 4 : f.due_ts < now ? 0 : f.due_ts < now + 7 * 86400 ? 1 : 3;
+  const sorters = {
+    smart: (a, b) => smartGroup(a) - smartGroup(b) || ([0,1,2,3].includes(smartGroup(a)) ? due(a) - due(b) : (b.created_ts || 0) - (a.created_ts || 0)),
+    due: (a, b) => due(a) - due(b),
+    new: (a, b) => (b.created_ts || 0) - (a.created_ts || 0),
+    old: (a, b) => (a.created_ts || 0) - (b.created_ts || 0),
+    kind: (a, b) => String(a.kind).localeCompare(String(b.kind)) || due(a) - due(b)
+  };
+  return list.sort(sorters[brSort] || sorters.smart);
+}
+async function brRemove(sel) {
+  const v = sel.value; sel.value = '';
+  if (!v) return;
+  const shown = brShown(), pick = v === 'all' ? shown : shown.slice(0, +v);
+  if (!pick.length) return;
+  const what = brKinds.find(k => k[0] === brKind)[1].replace(/^\S+ /, '').toLowerCase();
+  if (!confirm('Remove ' + (v === 'all' ? 'all ' + pick.length : 'the top ' + pick.length) + (brKind ? ' ' + what : '') + ' item' + (pick.length === 1 ? '' : 's') + ' from Brain, in the order shown? Their reminders stop.')) return;
+  await api('/api/fact', {method:'POST', body: JSON.stringify({action:'dismiss_many', ids: pick.map(f => f.id)})});
+  loadBrain();
+}
+
 function renderBrain() {
   const b = lastBrain;
   const facts = document.getElementById('facts');
   const now = Date.now()/1000;
-  if (b.facts.length) {
-    facts.innerHTML = b.facts.map(f => {
+  const shown = brShown();
+  document.getElementById('br-count').textContent = '· ' + shown.length + (brKind ? ' of ' + b.facts.length : '');
+  document.getElementById('br-chips').innerHTML = brKinds.map(([k, t]) => {
+    const n = b.facts.filter(f => brMatch(f, k)).length;
+    return (k && !n) ? '' : '<button class="pt-chip' + (brKind === k ? ' active' : '') + '" onclick="brKind=\'' + k + '\';renderBrain()">' + t + ' <span class="hint">' + n + '</span></button>';
+  }).join('');
+  if (shown.length) {
+    facts.innerHTML = shown.map(f => {
       const due = f.due_ts ? '<span class="due' + (f.due_ts < now ? ' over' : '') + '">due ' + fmtDate(f.due_ts) + '</span>' : '';
       // A date the extractor wasn't sure of — say so instead of quietly
       // scheduling the wrong nudge.

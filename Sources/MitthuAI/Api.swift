@@ -406,6 +406,11 @@ final class Api {
                 }
                 store.setFactStatus(id: Int64(id), status: action == "complete" ? "done" : "dismissed")
                 return ("200 OK", ct, Api.json(["ok": true]), [:])
+            case "dismiss_many":
+                // Brain → Remove: the top 10 / 20 / all items shown.
+                let ids = (body["ids"] as? [Any] ?? []).compactMap { ($0 as? Int) ?? ($0 as? Double).map { Int($0) } }
+                for id in ids.prefix(2000) { store.setFactStatus(id: Int64(id), status: "dismissed") }
+                return ("200 OK", ct, Api.json(["ok": true, "removed": ids.count]), [:])
             case "revise":
                 guard let id = body["id"] as? Int else {
                     return ("400 Bad Request", ct, Api.json(["error": "missing id"]), [:])

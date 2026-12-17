@@ -1026,7 +1026,7 @@ final class Store {
             SELECT facts.*, EXISTS(SELECT 1 FROM reminders r WHERE r.fact_id = facts.id
                                    AND r.interval_idx >= 0 AND r.status != 'cancelled') AS ladder
             FROM facts WHERE status = 'open'
-            ORDER BY COALESCE(due_ts, 9e12) ASC, created_ts DESC LIMIT 100
+            ORDER BY COALESCE(due_ts, 9e12) ASC, created_ts DESC LIMIT 1000
             """)
     }
 
