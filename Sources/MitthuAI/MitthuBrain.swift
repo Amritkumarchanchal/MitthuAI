@@ -81,6 +81,8 @@ struct MitthuSettings: Codable, Equatable {
     var announceNew = true          // say it the moment something new lands in Brain
     var meetingLead = 15            // minutes before a meeting to remind (0 = off); no "did you do it?" after
     var eveningRound = true         // at your usual end of day: everything pending, one by one
+    var hourlyNotes = true          // the AI reads each hour of your screen into notes (and finds deadlines)
+    var aiPerHour = 6               // background AI calls allowed per hour (what you ask always goes)
     var aiContext = ""              // about you, in your words — every AI request gets it
     var aiWrites = true             // the AI writes Mitthu's questions ahead of time; stored, shown when due
     var askVideos = true            // "was this video study, work or fun?" — one click, for videos it isn't sure of
@@ -204,6 +206,7 @@ struct MitthuSettings: Codable, Equatable {
         if !["claude", "ai"].contains(s.scanProvider) { s.scanProvider = "ai" }
         s.questionsPerDay = max(1, min(6, s.questionsPerDay))
         s.askCategoryMinutes = max(15, min(180, s.askCategoryMinutes))
+        s.aiPerHour = max(1, min(30, s.aiPerHour))
         s.aiContext = String(s.aiContext.prefix(800))
         s.followUpDays = max(1, min(14, s.followUpDays)); s.followUpsPerDay = max(1, min(8, s.followUpsPerDay))
         s.questions = s.questions.map { q in
@@ -284,6 +287,7 @@ final class MitthuBrain {
         var prepAt = 0.0                        // last time the AI wrote lines ahead
         var titlesAt = 0.0                      // last time the AI shortened titles
         var brainSeen: Int64 = 0                // newest Brain item already announced
+        var notesUntil = 0.0                    // the AI has read your screen up to here
         var scanAfter: Int64 = 0                // last captured-text chunk the AI has read
         var scanAt = 0.0
         var unsure: [String: String] = [:]      // fact id → the question to ask about it
@@ -306,6 +310,7 @@ final class MitthuBrain {
         // What you told Mitthu: plans (when you'll study or work) and notes.
         // Exams, deadlines and tasks go to Brain like everything else; a row
         // here points at them so "What Mitthu knows" lists it all.
+        store.db.run(MitthuBrain.notesSQL)
         store.db.run("""
             CREATE TABLE IF NOT EXISTS mitthu_titles (
               fact_id INTEGER PRIMARY KEY, orig TEXT NOT NULL, short TEXT NOT NULL, ts REAL NOT NULL)
@@ -572,7 +577,7 @@ final class MitthuBrain {
             let now = Date().timeIntervalSince1970
             state = State(day: day, pause: state.pause, smartAt: state.smartAt, smartSum: state.smartSum,
                           smartPick: state.smartPick, noise: state.noise.filter { $0.value > now },
-                          asked: state.asked, recap: state.recap, titlesAt: state.titlesAt, brainSeen: state.brainSeen, scanAfter: state.scanAfter, scanAt: state.scanAt, unsure: state.unsure, x: state.x, y: state.y)
+                          asked: state.asked, recap: state.recap, titlesAt: state.titlesAt, brainSeen: state.brainSeen, notesUntil: state.notesUntil, scanAfter: state.scanAfter, scanAt: state.scanAt, unsure: state.unsure, x: state.x, y: state.y)
         }
     }
 
@@ -777,6 +782,9 @@ final class MitthuBrain {
             out.append("Revisions due today: " + s.revisions.prefix(5).map { "[\($0.id)] \($0.title.prefix(60)) (step \($0.step))" }.joined(separator: "; "))
         }
         if !s.doneToday.isEmpty { out.append("Already done today: " + s.doneToday.map { String($0.prefix(50)) }.joined(separator: "; ")) }
+        let today = store?.db.query("SELECT title, summary FROM mitthu_notes WHERE start_ts >= ? ORDER BY start_ts DESC LIMIT 6",
+                                    [Calendar.current.startOfDay(for: now).timeIntervalSince1970]) ?? []
+        if !today.isEmpty { out.append("Hourly notes today (newest first): " + today.map { "\($0.str("title")) — \($0.str("summary").prefix(120))" }.joined(separator: "; ")) }
         if !state.held.isEmpty { out.append("Reminders you held back today as noise: " + state.held.prefix(5).joined(separator: "; ")) }
         if priority != "work" {
             let t = weekTopics(["study"], now: now)
@@ -854,7 +862,7 @@ final class MitthuBrain {
     /// minutes, only when something changed, only when Mitthu may speak.)
     func smartDue(now: Date = Date()) -> (digest: String, sum: String, snapshot: MitthuSnapshot)? {
         lock.lock(); defer { lock.unlock() }
-        guard settings.visible, settings.smart, blocked(now: now) == nil,
+        guard settings.visible, settings.smart, blocked(now: now) == nil, callsInHour() < settings.aiPerHour,
               now.timeIntervalSince1970 - state.smartAt >= Double(settings.smartEvery) * 60 else { return nil }
         let s = snapshot(now: now)
         // Half-hour numbers, so a minute more of study doesn't count as news.
@@ -872,6 +880,7 @@ final class MitthuBrain {
     func askModel(system: String, user: String, maxTokens: Int = 300, provider: String? = nil) -> ModelReply {
         let t0 = Date()
         var raw = ""
+        lock.lock(); aiCalls.append(t0.timeIntervalSince1970); lock.unlock()
         // One AI for everything: whatever Settings → General → AI is set to.
         let providerName = AIStory.providerName
         let capture: (String) -> [String: Any]? = { [weak self] text in raw = text; return self?.smartParse(text) }
@@ -1592,6 +1601,13 @@ final class MitthuBrain {
             let a = r["answer"] as? String ?? ""; return a.isEmpty ? nil : String(a.prefix(120))
         }
         if !notes.isEmpty { data += "\nWhat they told you: " + notes.joined(separator: "; ") }
+        let past = relevantNotes(q)
+        if !past.isEmpty {
+            let pf = DateFormatter(); pf.dateFormat = "EEE d MMM, h a"
+            data += "\nHourly notes from their screen, closest to the question (when · title · summary):\n" + past.map {
+                "- \(pf.string(from: Date(timeIntervalSince1970: $0["start_ts"] as? Double ?? 0))) · \($0["title"] as? String ?? "") · \(($0["summary"] as? String ?? "").prefix(200))"
+            }.joined(separator: "\n")
+        }
         let system = """
             You are \(settings.petName), a friendly parrot on the user's Mac desktop; \(callThem). \
             They double-clicked you and asked a question. Answer it from their data below: specific, with real names, days and numbers from it, \
@@ -1861,6 +1877,216 @@ final class MitthuBrain {
         }
     }
 
+    // MARK: AI budget — background work stays within N calls an hour
+
+    private var aiCalls: [Double] = []          // when each AI request went out
+    private var notesRunning = false            // one hourly read at a time
+    /// Calls in the last hour. Call with the lock held (or from inside it).
+    private func callsInHour() -> Int {
+        let cut = Date().timeIntervalSince1970 - 3600
+        aiCalls.removeAll { $0 < cut }
+        return aiCalls.count
+    }
+    var aiCallsLastHour: Int { lock.lock(); defer { lock.unlock() }; return callsInHour() }
+    /// Background jobs (hourly notes, checks, titles, lines ahead) run only
+    /// while under the hourly budget. What you ask yourself always goes.
+    var hasBudget: Bool { lock.lock(); defer { lock.unlock() }; return callsInHour() < settings.aiPerHour }
+
+    // MARK: Hourly notes — the AI reads each hour of your screen
+
+    /// How far the AI has read your screen. Each run takes the next full hour
+    /// after this; if the Mac was off, it catches up on at most the last 6 h.
+    var notesUntil: Double { lock.lock(); defer { lock.unlock() }; return state.notesUntil }
+
+    /// Start of the local clock hour (time zones can be half an hour off UTC).
+    static func hourStart(_ ts: Double) -> Double {
+        Calendar.current.dateInterval(of: .hour, for: Date(timeIntervalSince1970: ts))?.start.timeIntervalSince1970 ?? ts
+    }
+
+    func notesDue(now: Date = Date()) -> Bool {
+        let ts = now.timeIntervalSince1970
+        lock.lock(); defer { lock.unlock() }
+        guard settings.visible, settings.smart, settings.hourlyNotes, usesAI(settings.smartProvider),
+              callsInHour() < settings.aiPerHour else { return false }
+        if state.notesUntil == 0 { state.notesUntil = MitthuBrain.hourStart(ts) - 3600; persist() }
+        if ts - state.notesUntil > 6 * 3600 { state.notesUntil = MitthuBrain.hourStart(ts) - 6 * 3600; persist() }
+        // Due once the clock hour it has read into is over.
+        return !notesRunning && MitthuBrain.hourStart(state.notesUntil) + 3600 <= ts - 60
+    }
+
+    private static let notesSQL = """
+        CREATE TABLE IF NOT EXISTS mitthu_notes (
+          id INTEGER PRIMARY KEY AUTOINCREMENT, start_ts REAL, end_ts REAL, title TEXT, summary TEXT, kind TEXT,
+          tags TEXT, secs REAL, apps TEXT, url TEXT, vec BLOB, provider TEXT, created_ts REAL)
+        """
+
+    /// One hour of screen text → readable notes (and any deadlines, filed in
+    /// Brain like the deadline reader does). Blocking. Returns a note to say
+    /// when something was found for Brain.
+    @discardableResult
+    func runNotes(manual: Bool = false) -> (note: MitthuNote?, cards: Int, error: String?) {
+        guard let store = store else { return (nil, 0, nil) }
+        let now = Date().timeIntervalSince1970
+        lock.lock()
+        if notesRunning { lock.unlock(); return (nil, 0, "Already reading — one moment.") }
+        if state.notesUntil == 0 { state.notesUntil = MitthuBrain.hourStart(now) - 3600 }
+        let from = state.notesUntil
+        // Up to the end of that clock hour — or, asked by hand, up to now.
+        let to = manual ? now - 30 : min(MitthuBrain.hourStart(from) + 3600, now - 60)
+        guard to > from + 120 else { lock.unlock(); return (nil, 0, nil) }
+        notesRunning = true
+        lock.unlock()
+        defer { lock.lock(); notesRunning = false; lock.unlock() }
+        func advance() { lock.lock(); state.notesUntil = to; lock.unlock(); persist() }
+
+        // Sessions: same app and page within the hour. Chats stay on the Mac.
+        let rows = store.db.query("SELECT id, ts, app, title, url, text FROM chunks WHERE ts >= ? AND ts < ? ORDER BY ts LIMIT 3000", [from, to])
+        var secsBy: [String: Double] = [:]
+        for e in store.db.query("SELECT app, title, SUM(ts_end - ts_start) AS s FROM events WHERE ts_start >= ? AND ts_start < ? AND is_idle = 0 GROUP BY app, title", [from, to]) {
+            secsBy[e.str("app") + "|" + e.str("title")] = e.double("s")
+        }
+        struct Session { var app: String; var title: String; var url: String; var lines: [String]; var secs: Double; var kind: String }
+        var order: [String] = [], sessions: [String: Session] = [:], seen = Set<String>()
+        for r in rows {
+            let app = r.str("app"), title = r.str("title"), url = r.str("url")
+            let host = URL(string: url)?.host ?? ""
+            if host == "localhost" || host == "127.0.0.1" || MitthuBrain.isMarketingPage(url) { continue }
+            let kind = Story.classify(app: app, title: title, url: url.isEmpty ? nil : url, store: store)
+            if kind == "chat" { continue }
+            let key = app + "|" + title
+            if sessions[key] == nil {
+                order.append(key)
+                sessions[key] = Session(app: app, title: title, url: url, lines: [], secs: secsBy[key] ?? 0, kind: kind)
+            }
+            for l in r.str("text").components(separatedBy: "\n").map({ $0.trimmingCharacters(in: .whitespaces) })
+                where l.count >= 16 && l.count <= 280 && seen.insert(l).inserted {
+                sessions[key]?.lines.append(l)
+            }
+        }
+        // The lines that matter: dated ones first, then the longest; a few per page.
+        func score(_ l: String) -> Int {
+            let ns = l as NSString
+            let dated = MitthuBrain.dateDetector?.firstMatch(in: l, options: [], range: NSRange(location: 0, length: ns.length)) != nil
+            return (dated || DateParse.candidateReason(in: l) != nil ? 1000 : 0) + min(l.count, 200)
+        }
+        let picked = order.compactMap { sessions[$0] }.filter { !$0.lines.isEmpty }
+            .sorted { $0.secs > $1.secs }.prefix(25)
+        guard !picked.isEmpty else { advance(); return (nil, 0, nil) }
+        var lineRefs: [(line: String, s: Session)] = []
+        var text: [String] = [], chars = 0
+        for (i, se) in picked.enumerated() {
+            let host = URL(string: se.url)?.host.map { " (\($0))" } ?? ""
+            var block = "[S\(i + 1)] \(se.app) — \(se.title.prefix(80))\(host) · \(Story.dur(se.secs)) · \(se.kind)"
+            for l in se.lines.sorted(by: { score($0) > score($1) }).prefix(6) {
+                lineRefs.append((l, se))
+                block += "\n  [L\(lineRefs.count)] \(l.prefix(220))"
+            }
+            chars += block.count
+            text.append(block)
+            if chars > 9000 { break }
+        }
+        let f = DateFormatter(); f.dateFormat = "EEE d MMM, h a"
+        let t = DateFormatter(); t.dateFormat = "h a"
+        let user = "Screen between \(f.string(from: Date(timeIntervalSince1970: from))) and \(t.string(from: Date(timeIntervalSince1970: to))), grouped by page (S = page, L = line):\n" + text.joined(separator: "\n")
+        let system = """
+            You turn an hour of what was on the user's screen into notes they can read later, and spot their deadlines. The user is \(whoFor). \
+            Notes: one card per topic (merge pages about the same thing); skip noise like ads, menus, feeds and idle tabs. \
+            Each card: a clear 2–6 word title, and a summary of max 30 words with the key facts (what they studied, worked on or read; names, numbers, decisions). \
+            Deadlines: same rules as always — only real, personal items with a date in the future (exams, work deadlines, applications, fees, bills, interviews), \
+            not promotions, other people's events or demo pages. \
+            Reply with JSON only: {"cards": [{"s": [page numbers], "title": "…", "summary": "…", "kind": "study|work|fun|other", "tags": ["2–3 words"]}], \
+            "items": [{"n": line number, "title": "short — what to do", "kind": "deadline|bill|meeting|task", "due": "YYYY-MM-DDTHH:MM", "sure": true or false, "ask": "if not sure, one short question"}]}. \
+            No time given → 09:00. Empty lists if nothing qualifies.
+            \(aboutForAI)
+            """
+        let r = askModel(system: system, user: user, maxTokens: 1400)
+        guard let a = r.answer else {
+            log("notes", title: "Hourly notes — no answer", provider: r.provider, input: user, output: r.raw, error: r.error, ms: r.ms)
+            if !manual { advance() }       // don't retry the same hour forever
+            return (nil, 0, r.error)
+        }
+        // Cards
+        var saved = 0
+        for c in (a["cards"] as? [[String: Any]] ?? []).prefix(12) {
+            let title = String((c["title"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines).prefix(80))
+            let summary = String((c["summary"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines).prefix(400))
+            guard !title.isEmpty else { continue }
+            let idx = MitthuBrain.ids(c["s"]).map { Int($0) - 1 }.filter { picked.indices.contains($0) }
+            let ses = idx.map { picked[$0] }
+            let secs = ses.reduce(0) { $0 + $1.secs }
+            let url = ses.first.map { ReminderScheduler.bestLink($0.url, title: $0.title, store: store) } ?? ""
+            let apps = Array(Set(ses.map { $0.app })).joined(separator: ", ")
+            var kind = (c["kind"] as? String ?? "other").lowercased()
+            if !["study", "work", "fun", "other"].contains(kind) { kind = "other" }
+            let tags = (c["tags"] as? [Any] ?? []).compactMap { $0 as? String }.prefix(4).joined(separator: ", ")
+            let vec = Embeddings.shared.embed(title + ". " + summary).map { Embeddings.data(from: $0) }
+            store.db.run("INSERT INTO mitthu_notes (start_ts, end_ts, title, summary, kind, tags, secs, apps, url, vec, provider, created_ts) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                         [from, to, title, summary, kind, tags, secs, apps, url, vec, r.provider, now])
+            saved += 1
+        }
+        // Deadlines, filed in Brain
+        var added: [String] = [], firstId: Int64? = nil
+        for it in (a["items"] as? [[String: Any]] ?? []).prefix(8) {
+            guard let n = MitthuBrain.ids([it["n"] as Any]).first.map({ Int($0) - 1 }), lineRefs.indices.contains(n) else { continue }
+            let ref = lineRefs[n]
+            if let res = fileFind(it, line: ref.line, app: ref.s.app, title: ref.s.title, url: ref.s.url) {
+                added.append(res.text); if firstId == nil { firstId = res.id }
+            }
+        }
+        advance()
+        var dec = a; dec["added"] = added
+        log("notes", title: "Hourly notes \(t.string(from: Date(timeIntervalSince1970: from)))–\(t.string(from: Date(timeIntervalSince1970: to))): \(saved) note\(saved == 1 ? "" : "s")" + (added.isEmpty ? "" : ", \(added.count) for Brain"),
+            said: added.joined(separator: " · "), provider: r.provider, input: user, output: r.raw, decision: dec, ms: r.ms, factId: firstId)
+        guard !added.isEmpty else { return (nil, saved, nil) }
+        return (MitthuNote(id: "scan", label: "FOUND FOR YOU",
+                           text: "🔎 Spotted in what you read: \(added.prefix(2).joined(separator: "; "))\(added.count > 2 ? " +\(added.count - 2) more" : ""). Saved to Brain.",
+                           effect: "xp", factId: added.count == 1 ? firstId : nil), saved, nil)
+    }
+
+    /// One deadline the AI found in a line: checked, de-duplicated, filed.
+    func fileFind(_ it: [String: Any], line: String, app: String, title pageTitle: String, url: String) -> (text: String, id: Int64)? {
+        guard let store = store else { return nil }
+        let title = String((it["title"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines).prefix(120))
+        var kind = (it["kind"] as? String ?? "deadline").lowercased()
+        if !["deadline", "bill", "meeting", "task"].contains(kind) { kind = "deadline" }
+        guard !title.isEmpty, let due = MitthuBrain.isoTs(it["due"]), DateParse.plausible(due), due > Date().timeIntervalSince1970,
+              store.similarOpenFact(kind: kind, title: title, dueTs: due) == nil,
+              let id = store.addFact(kind: kind, title: title, detail: line, dueTs: due, source: "\(app): \(pageTitle)", url: url.isEmpty ? nil : url)
+        else { return nil }
+        if (it["sure"] as? Bool) == false {
+            store.setNeedsReview(id: id, true)
+            lock.lock(); state.unsure[String(id)] = String((it["ask"] as? String ?? "").prefix(200)); lock.unlock()
+        }
+        return ("\(title) (\(MitthuBrain.when(due)))", id)
+    }
+
+    /// Notes for a day (Brain → 📅 Days), newest hour first.
+    func notesFor(day: String) -> [[String: Any]] {
+        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"
+        guard let d = f.date(from: day), let store = store else { return [] }
+        let a = d.timeIntervalSince1970, b = a + 86400
+        return store.db.query("SELECT id, start_ts, end_ts, title, summary, kind, tags, secs, apps, url, provider FROM mitthu_notes WHERE start_ts >= ? AND start_ts < ? ORDER BY start_ts DESC, id", [a, b])
+    }
+
+    /// The notes closest in meaning to a question (on-device fingerprints),
+    /// plus the last few hours' — what Ask sends instead of raw screen text.
+    func relevantNotes(_ question: String, limit: Int = 8) -> [[String: Any]] {
+        guard let store = store else { return [] }
+        let now = Date().timeIntervalSince1970
+        let rows = store.db.query("SELECT id, start_ts, title, summary, kind, vec FROM mitthu_notes WHERE start_ts > ? ORDER BY start_ts DESC LIMIT 2000", [now - 90 * 86400])
+        guard !rows.isEmpty else { return [] }
+        var picked: [Int] = Array(rows.indices.filter { rows[$0].double("start_ts") > now - 6 * 3600 }.prefix(4))
+        if let q = Embeddings.shared.embed(question) {
+            let scored = rows.indices.compactMap { i -> (Int, Float)? in
+                guard let blob = rows[i]["vec"] as? Data, !blob.isEmpty else { return nil }
+                let v = Embeddings.floats(from: blob)
+                return v.count == q.count ? (i, Embeddings.cosine(q, v)) : nil
+            }.sorted { $0.1 > $1.1 }
+            for (i, sc) in scored where sc > 0.35 && !picked.contains(i) && picked.count < limit { picked.append(i) }
+        }
+        return picked.map { var r = rows[$0]; r.removeValue(forKey: "vec"); return r }
+    }
+
     // MARK: Short titles
 
     /// The AI's short title for a Brain item, if it has written one for this
@@ -1882,7 +2108,7 @@ final class MitthuBrain {
     /// Due when an item that may be shown soon has no short title yet.
     func titlesDue(now: Date = Date()) -> Bool {
         let ts = now.timeIntervalSince1970
-        guard settings.visible, usesAI(settings.smartProvider), ts - state.titlesAt >= 300, let store = store else { return false }
+        guard settings.visible, usesAI(settings.smartProvider), ts - state.titlesAt >= 300, hasBudget, let store = store else { return false }
         return !store.db.query(MitthuBrain.titlesSQL, [ts - 3 * 86400, ts + 30 * 86400, ts - 2 * 86400]).isEmpty
     }
 
@@ -1939,7 +2165,7 @@ final class MitthuBrain {
     func prepDue(now: Date = Date()) -> Bool {
         lock.lock(); defer { lock.unlock() }
         return settings.visible && settings.aiWrites && settings.smart && usesAI(settings.smartProvider)
-            && now.timeIntervalSince1970 - state.prepAt >= 3600
+            && callsInHour() < settings.aiPerHour && now.timeIntervalSince1970 - state.prepAt >= 3600
     }
 
     /// About once an hour: find what Mitthu may ask soon (follow-ups, missed
@@ -2303,8 +2529,8 @@ final class MitthuBrain {
 
     func scanDue(now: Date = Date()) -> Bool {
         lock.lock(); defer { lock.unlock() }
-        return settings.smart && settings.scanText && now.timeIntervalSince1970 - state.scanAt >= Double(settings.scanEvery) * 60
-            && usesAI(settings.scanProvider)
+        return settings.smart && settings.scanText && !settings.hourlyNotes && callsInHour() < settings.aiPerHour
+            && now.timeIntervalSince1970 - state.scanAt >= Double(settings.scanEvery) * 60 && usesAI(settings.scanProvider)
     }
 
     /// Read lines captured since the last read (only from sources allowed in
@@ -2546,5 +2772,92 @@ enum ClaudeCode {
         }
         guard let a = parse(result) else { return (nil, "Claude's reply wasn't in the expected format.", result) }
         return (a, nil, result)
+    }
+}
+
+/// Google's Gemini through Antigravity CLI (`agy`), signed in with your
+/// Google account (and your subscription's limits). Run headless like Claude
+/// Code — one prompt in, text out — in an empty folder, sandboxed, so it has
+/// nothing to touch. (Gemini CLI is discontinued; Antigravity replaces it.)
+enum GeminiCLI {
+    static var antigravityPath: String? {
+        let fm = FileManager.default, home = fm.homeDirectoryForCurrentUser.path
+        return [home + "/.local/bin/agy", "/opt/homebrew/bin/agy", "/usr/local/bin/agy"].first { fm.isExecutableFile(atPath: $0) }
+    }
+    static func find() -> String? { antigravityPath }
+
+    /// The models Antigravity offers (id, name), asked once and kept.
+    private static var modelCache: [[String: String]]? = nil
+    static func models() -> [[String: String]] {
+        if let m = modelCache { return m }
+        guard let path = antigravityPath, let r = run(path, ["models"], timeout: 30) else { return [] }
+        let list = r.out.split(separator: "\n").compactMap { line -> [String: String]? in
+            let parts = line.split(separator: "\t", maxSplits: 1).map { String($0).trimmingCharacters(in: .whitespaces) }
+            guard parts.count == 2, !parts[0].contains(" ") else { return nil }
+            return ["id": parts[0], "name": parts[1]]
+        }
+        if !list.isEmpty { modelCache = list }
+        return list
+    }
+
+    private static func run(_ path: String, _ args: [String], timeout: Double = 120) -> (out: String, err: String, code: Int32)? {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: path)
+        p.arguments = args
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mitthu-gemini", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        p.currentDirectoryURL = dir
+        var env = ProcessInfo.processInfo.environment
+        // It's a Node script: make sure node is found next to it or in Homebrew.
+        env["PATH"] = [(path as NSString).deletingLastPathComponent, "/opt/homebrew/bin", "/usr/local/bin", env["PATH"] ?? "/usr/bin:/bin"].joined(separator: ":")
+        p.environment = env
+        let out = Pipe(), err = Pipe()
+        p.standardOutput = out; p.standardError = err; p.standardInput = FileHandle.nullDevice
+        do { try p.run() } catch { return nil }
+        var o = Data(), e = Data()
+        let group = DispatchGroup()
+        group.enter(); DispatchQueue.global().async { o = out.fileHandleForReading.readDataToEndOfFile(); group.leave() }
+        group.enter(); DispatchQueue.global().async { e = err.fileHandleForReading.readDataToEndOfFile(); group.leave() }
+        let deadline = Date().addingTimeInterval(timeout)
+        while p.isRunning && Date() < deadline { Thread.sleep(forTimeInterval: 0.1) }
+        if p.isRunning { p.terminate() }
+        _ = group.wait(timeout: .now() + 2)
+        return (String(data: o, encoding: .utf8) ?? "", String(data: e, encoding: .utf8) ?? "", p.terminationStatus)
+    }
+
+    /// Installed? Signed in (Google account sign-in, or an API key)?
+    static func status() -> [String: Any] {
+        guard let path = find() else {
+            return ["found": false, "loggedIn": false,
+                    "hint": "Antigravity CLI isn't installed. Install Antigravity from antigravity.google, then run agy login in Terminal."]
+        }
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let signedIn = FileManager.default.fileExists(atPath: home + "/.gemini/antigravity-cli/antigravity-oauth-token")
+        return ["found": true, "path": path, "loggedIn": signedIn, "cli": "antigravity", "models": signedIn ? models() : [],
+                "hint": signedIn ? "Antigravity CLI · signed in — Mitthu uses your Google account’s Gemini."
+                                 : "Antigravity CLI found, not signed in. In Terminal, run agy login once."]
+    }
+
+    static func ask(system: String, prompt: String, model: String,
+                    parse: (String) -> [String: Any]?) -> (answer: [String: Any]?, error: String?, raw: String) {
+        guard let path = find() else { return (nil, "Antigravity CLI isn't installed.", "") }
+        // Its own system prompt is for coding; ours goes first in the prompt.
+        let full = "Follow these instructions exactly. Don't use any tools — just reply.\n\n\(system)\n\n---\n\n\(prompt)"
+        do {
+            var args = ["-p", full, "--output-format", "json", "--print-timeout", "110s", "--disable-slash-commands", "--sandbox"]
+            if !model.isEmpty && models().contains(where: { $0["id"] == model }) { args += ["--model", model] }
+            guard let res = run(path, args, timeout: 120) else { return (nil, "Couldn't start Antigravity CLI.", "") }
+            guard let start = res.out.firstIndex(of: "{"), let obj = AIStory.parse(String(res.out[start...])) else {
+                let e = (res.err + res.out).lowercased()
+                return (nil, e.contains("login") || e.contains("sign in") || e.contains("auth")
+                        ? "Antigravity CLI isn't signed in. Run agy login in Terminal." : "Antigravity CLI gave no answer (exit \(res.code)).", res.err + res.out)
+            }
+            let text = obj["response"] as? String ?? ""
+            if (obj["status"] as? String ?? "SUCCESS") != "SUCCESS" || text.isEmpty {
+                return (nil, "Antigravity: \((obj["error"] as? String ?? obj["status"] as? String ?? "no answer").prefix(160))", res.out)
+            }
+            guard let a = parse(text) else { return (nil, "Gemini's reply wasn't in the expected format.", text) }
+            return (a, nil, text)
+        }
     }
 }

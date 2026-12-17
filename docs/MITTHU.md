@@ -79,7 +79,9 @@ with **It matters** to undo.
 Story page and all of Mitthu (checks, answers, titles, recaps, deadline
 reading) use it. Pick either *A model server*, meaning LM Studio, Ollama or
 any OpenAI-compatible server (local keeps everything on this Mac), or
-*Claude — my subscription*. The Claude option runs Claude Code headless
+*Claude — my subscription*, or *Gemini — my Google account*. The Gemini
+option runs Antigravity CLI headless (`agy -p`, sandboxed, in an empty
+folder) and needs Antigravity installed and signed in once (`agy login`). The Claude option runs Claude Code headless
 (`claude -p`, no tools, no session saved) and needs `claude` installed and
 signed in once (`claude` → `/login` in Terminal). If the model doesn't answer,
 Mitthu falls back to its rules and nothing is lost.
@@ -194,3 +196,25 @@ back, and what it said. Each step links to its item.
 - **Lines written ahead:** `mitthu_lines`.
 
 All of it lives in `~/Library/Application Support/MitthuAI/`.
+
+## Hourly notes
+
+Once an hour, the AI chosen in Settings → General → AI reads the last
+clock hour of your screen and writes it up as short notes — one per topic,
+with a title, a 30-word summary, study/work/fun, tags, time spent and a
+link. The same read finds deadlines and files them in Brain, so the
+separate deadline reader steps aside while this is on.
+
+- **What's sent:** pages grouped by app and title, with up to 6 lines each
+  (dated lines first), about 9 KB at most. Chats, localhost and product
+  pages are left out.
+- **Read up to:** Mitthu remembers how far it has read
+  (Brain → 📅 Days shows it). After sleep it catches up on at most the last
+  6 hours, one hour per run. A failed hour is skipped rather than retried
+  forever.
+- **Budget:** background AI work (hourly notes, checks, titles, lines
+  ahead) stays within *AI calls / hour* (default 6). What you ask always goes.
+- **Where they're used:** Brain → 📅 Days, hour by hour. Ask finds the
+  notes closest to your question by meaning (on-device fingerprints) and
+  sends those instead of raw screen text. Smart checks get today's notes.
+- **Turn off:** Settings → 🦜 Pet → AI → 📝 Hourly notes.

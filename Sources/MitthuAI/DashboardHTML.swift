@@ -122,6 +122,11 @@ enum DashboardHTML {
   .ai-ask { display:flex; justify-content:space-between; align-items:center; gap:12px; }
   .ai-h { font-size:17px; margin:8px 0 10px; }
   .ai-next { margin-top:10px; font-size:13.5px; padding-top:10px; border-top:1px solid var(--line); }
+  .dy-hour { font-size:11.5px; color:var(--muted); text-transform:uppercase; letter-spacing:.04em; margin:14px 0 6px; }
+  .dy-card { border:1px solid var(--border); border-radius:10px; padding:10px 12px; margin-bottom:6px; }
+  .dy-top { display:flex; justify-content:space-between; gap:8px; }
+  .dy-sum { margin:4px 0; font-size:13.5px; line-height:1.45; }
+  #br-days a { color:var(--text); text-decoration:underline; }
   .br-bar { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:10px; }
   .br-bar select { width:auto; padding:6px 10px; font-size:12.5px; }
   .br-chips { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:10px; }
@@ -486,6 +491,15 @@ enum DashboardHTML {
 </div>
 
 <div id="view-brain" class="hidden">
+  <div class="mt-tabs" style="margin-bottom:12px"><button class="mt-tab on" id="brt-items" onclick="brTab('items')">🧠 Items</button><button class="mt-tab" id="brt-days" onclick="brTab('days')">📅 Days</button></div>
+  <div id="br-days" style="display:none">
+    <div class="section">
+      <div class="br-bar"><h2 style="margin:0" id="dy-title">Today</h2><span class="hint" id="dy-until"></span><span style="flex:1"></span>
+        <select id="dy-pick" onchange="loadDays(this.value)"></select></div>
+      <div id="dy-list"><div class="empty">Loading…</div></div>
+    </div>
+  </div>
+  <div id="br-items">
   <div class="section">
     <h2>Add item</h2>
     <div class="row">
@@ -516,6 +530,7 @@ enum DashboardHTML {
     </div>
     <div class="br-chips" id="br-chips"></div>
     <div id="facts"><div class="empty">nothing here yet — bills and deadlines you see on screen appear automatically</div></div>
+  </div>
   </div>
 </div>
 
@@ -612,8 +627,9 @@ enum DashboardHTML {
     <p class="hint" style="margin-bottom:10px">The one AI MitthuAI uses everywhere: the Story page’s AI read, and Mitthu’s checks, answers, titles, recaps and deadline reading (switch those on in 🦜 Pet). Pick a free local model (Ollama, LM Studio), a hosted OpenAI-compatible one (OpenAI, OpenRouter, Groq), or Claude through your subscription. A local model keeps everything on this Mac.</p>
     <div class="toggle-row"><div><b>Use AI</b></div><input type="checkbox" id="set-ai" onchange="saveAI()"></div>
     <div class="ai-grid">
-      <label>AI<select id="set-ai-provider" onchange="saveAI()"><option value="api">A model server — local or hosted</option><option value="claude">Claude — my subscription (Claude Code)</option></select></label>
+      <label>AI<select id="set-ai-provider" onchange="saveAI()"><option value="api">A model server — local or hosted</option><option value="claude">Claude — my subscription (Claude Code)</option><option value="gemini">Gemini — my Google account (Antigravity CLI)</option></select></label>
       <label class="ai-claude">Claude model<select id="set-ai-claude" onchange="saveAI()"><option value="haiku">Haiku — light on usage</option><option value="sonnet">Sonnet</option><option value="opus">Opus</option></select></label>
+      <label class="ai-gemini">Gemini model<select id="set-ai-gemini" onchange="saveAI()"><option value="">Default</option></select></label>
     </div>
     <div class="ai-grid ai-api">
       <label>Base URL<input type="text" id="set-ai-url" placeholder="http://localhost:11434/v1"></label>
@@ -997,7 +1013,9 @@ function ptRender() {
       '<div class="pt-grid">' +
       tile('smart', '🧠 Use AI', mtEsc(D.aiName || 'not set') + (D.aiReady ? ' ✓' : '') + ' · <a href="#" onclick="setPane(\'general\');return false">change</a>',
            opt('smartEvery', [[30,'every 30 min'],[60,'every 1 h'],[120,'every 2 h'],[180,'every 3 h'],[240,'every 4 h'],[360,'every 6 h']]) + btn('smart', 'Check')) +
-      tile('scanText', '🔎 Find deadlines', 'In new lines you read', opt('scanEvery', [[30,'every 30 min'],[60,'every 1 h'],[120,'every 2 h'],[240,'every 4 h']]) + btn('scan', 'Read')) +
+      tile('hourlyNotes', '📝 Hourly notes', 'Reads each hour · finds deadlines' + (D.notesUntil ? ' · up to ' + new Date(D.notesUntil * 1000).toLocaleTimeString([], {hour:'numeric', minute:'2-digit'}) : ''), btn('notes', 'Read last hour')) +
+      tile('', '⚡ AI calls / hour', (D.aiCallsHour || 0) + ' in the last hour · your asks always go', opt('aiPerHour', [[3,'3'],[4,'4'],[6,'6'],[8,'8'],[12,'12']])) +
+      (d.hourlyNotes ? '' : tile('scanText', '🔎 Find deadlines', 'In new lines you read', opt('scanEvery', [[30,'every 30 min'],[60,'every 1 h'],[120,'every 2 h'],[240,'every 4 h']]) + btn('scan', 'Read'))) +
       tile('smartReminders', '✍️ Reword reminders', 'Clearer, with why') +
       tile('smartSkipNoise', '🤫 Hold back noise', 'Undo in the Log') +
       tile('aiWrites', '🪄 Write ahead', 'Questions ready in time') +
@@ -1056,7 +1074,7 @@ function ptChange(e) {
   const qi = t.closest('.pt-item'), mi = t.closest('.pt-msg');
   const obj = qi ? ptDraft.questions[+qi.dataset.q] : mi ? ptDraft.messages[+mi.dataset.i] : ptDraft;
   let v = t.type === 'checkbox' ? t.checked : t.type === 'number' ? (parseInt(t.value, 10) || 0) : t.value;
-  if (['size','smartEvery','scanEvery','questionsPerDay','followUpDays','followUpsPerDay','askCategoryMinutes','meetingLead'].includes(t.dataset.k)) v = parseInt(v, 10);
+  if (['size','smartEvery','scanEvery','questionsPerDay','followUpDays','followUpsPerDay','askCategoryMinutes','meetingLead','aiPerHour'].includes(t.dataset.k)) v = parseInt(v, 10);
   obj[t.dataset.k] = v;
   ptSync();
   ptSave(t.type === 'checkbox' || t.tagName === 'SELECT');
@@ -1101,6 +1119,11 @@ document.addEventListener('click', async e => {
     } else if (act === 'forget') {
       await api('/api/mitthu', {method:'POST', body: JSON.stringify({action:'forget', id: +b.dataset.id})});
       b.closest('.pt-mem').remove();
+    } else if (act === 'notes') {
+      const o = document.getElementById('pt-smart-out'); o.textContent = 'Reading the last hour…'; b.disabled = true;
+      const r = await api('/api/mitthu', {method:'POST', body: JSON.stringify({action: 'notes'})});
+      o.innerHTML = r.error ? '✗ ' + mtEsc(r.error) : (r.cards ? '✓ ' + r.cards + ' note' + (r.cards === 1 ? '' : 's') + ' — <a href="#" onclick="show(\'brain\');brTab(\'days\');return false">see in Brain → Days</a>' : 'Nothing new to note — all read up to now.');
+      b.disabled = false;
     } else if (act === 'smart' || act === 'scan') {
       const o = document.getElementById('pt-smart-out'); o.textContent = act === 'scan' ? 'Reading…' : 'Asking…'; b.disabled = true;
       const r = await api('/api/mitthu', {method:'POST', body: JSON.stringify({action: act})});
@@ -1688,6 +1711,43 @@ let editingDue = null;    // fact id whose due date is being corrected
 async function loadBrain() {
   lastBrain = await api('/api/brain');
   renderBrain();
+  if (document.getElementById('br-days').style.display !== 'none') loadDays();
+}
+
+// Brain → Days: what the AI noted, hour by hour.
+function brTab(t) {
+  document.getElementById('br-items').style.display = t === 'items' ? '' : 'none';
+  document.getElementById('br-days').style.display = t === 'days' ? '' : 'none';
+  document.getElementById('brt-items').classList.toggle('on', t === 'items');
+  document.getElementById('brt-days').classList.toggle('on', t === 'days');
+  if (t === 'days') loadDays();
+}
+const dyIcon = {study: '📚', work: '💼', fun: '🎬', other: '📌'};
+async function loadDays(day) {
+  const r = await api('/api/mitthu/days' + (day ? '?day=' + day : ''));
+  const fmtDay = d => new Date(d + 'T12:00').toLocaleDateString([], {weekday:'short', day:'numeric', month:'short'});
+  const today = new Date().toLocaleDateString('en-CA');
+  document.getElementById('dy-title').textContent = r.day === today ? 'Today' : fmtDay(r.day);
+  document.getElementById('dy-until').textContent = r.until ? '· read up to ' + new Date(r.until * 1000).toLocaleString([], {weekday:'short', hour:'numeric', minute:'2-digit'}) : '';
+  const pick = document.getElementById('dy-pick'), days = r.days.map(x => x.d);
+  if (!days.includes(today)) days.unshift(today);
+  pick.innerHTML = days.map(d => '<option value="' + d + '">' + (d === today ? 'Today' : fmtDay(d)) + (r.days.find(x => x.d === d) ? ' · ' + r.days.find(x => x.d === d).n : '') + '</option>').join('');
+  pick.value = r.day;
+  const box = document.getElementById('dy-list');
+  if (!r.notes.length) { box.innerHTML = '<div class="empty">No notes yet for this day — they come once an hour (Settings → 🦜 Pet → AI → 📝 Hourly notes).</div>'; return; }
+  const hour = ts => new Date(ts * 1000).toLocaleTimeString([], {hour:'numeric'});
+  let html = '', last = '';
+  for (const n of r.notes) {
+    const h = hour(n.start_ts) + '–' + hour(n.end_ts);
+    if (h !== last) { html += '<div class="dy-hour">' + h + '</div>'; last = h; }
+    const mins = Math.round((n.secs || 0) / 60);
+    html += '<div class="dy-card"><div class="dy-top"><b>' + (dyIcon[n.kind] || '📌') + ' ' + mtEsc(n.title) + '</b>' +
+      (mins ? '<span class="hint">' + mins + ' min</span>' : '') + '</div>' +
+      '<div class="dy-sum">' + mtEsc(n.summary) + '</div>' +
+      '<div class="hint">' + [n.tags, n.apps].filter(Boolean).map(mtEsc).join(' · ') +
+      (n.url ? ' · <a href="' + mtEsc(n.url) + '" target="_blank">open ↗</a>' : '') + '</div></div>';
+  }
+  box.innerHTML = html;
 }
 
 // Brain: sort, filter by type, and remove many at once.
@@ -2214,6 +2274,8 @@ async function loadSettings() {
   document.getElementById('set-ai-model').value = s.ai_model || '';
   document.getElementById('set-ai-provider').value = s.ai_provider || 'api';
   document.getElementById('set-ai-claude').value = s.ai_claude_model || 'haiku';
+  document.getElementById('set-ai-gemini').dataset.want = s.ai_gemini_model || '';
+  document.getElementById('set-ai-gemini').value = s.ai_gemini_model || '';
   aiShowProvider(s.ai_provider || 'api');
   document.getElementById('ai-status').textContent = (s.ai_key_set ? 'A key is saved in Keychain.' : 'No key saved.') +
     (s.ai_enabled && !s.ai_model ? ' Pick a model to finish.' : '');
@@ -2304,11 +2366,18 @@ async function cleanStorage(what, days) {
   } catch (e) { out.textContent = 'Cleaning failed — try again.'; document.querySelectorAll('#storage-box button').forEach(b => b.disabled = false); }
 }
 function aiShowProvider(p) {
-  document.querySelectorAll('.ai-api, .ai-api-btns').forEach(el => el.style.display = p === 'claude' ? 'none' : '');
+  const cli = p === 'claude' || p === 'gemini';
+  document.querySelectorAll('.ai-api, .ai-api-btns').forEach(el => el.style.display = cli ? 'none' : '');
   document.querySelectorAll('.ai-claude').forEach(el => el.style.display = p === 'claude' ? '' : 'none');
-  if (p === 'claude') api('/api/mitthu/claude').then(c => {
+  document.querySelectorAll('.ai-gemini').forEach(el => el.style.display = p === 'gemini' ? '' : 'none');
+  if (cli) api('/api/mitthu/' + p).then(c => {
+    if (p === 'gemini' && c.models && c.models.length) {
+      const sel = document.getElementById('set-ai-gemini'), want = sel.dataset.want || sel.value;
+      sel.innerHTML = '<option value="">Default</option>' + c.models.map(m => '<option value="' + mtEsc(m.id) + '">' + mtEsc(m.name) + '</option>').join('');
+      sel.value = want;
+    }
     document.getElementById('ai-status').innerHTML = (c.loggedIn ? '✓ ' : '✗ ') + mtEsc(c.hint) +
-      (!c.loggedIn && c.found ? ' In Terminal: <code>claude</code> → <code>/login</code>.' : '');
+      (p === 'claude' && !c.loggedIn && c.found ? ' In Terminal: <code>claude</code> → <code>/login</code>.' : '');
   }).catch(() => {});
 }
 function aiBody() {
@@ -2317,7 +2386,8 @@ function aiBody() {
     ai_base_url: document.getElementById('set-ai-url').value.trim(),
     ai_model: document.getElementById('set-ai-model').value.trim(),
     ai_provider: document.getElementById('set-ai-provider').value,
-    ai_claude_model: document.getElementById('set-ai-claude').value
+    ai_claude_model: document.getElementById('set-ai-claude').value,
+    ai_gemini_model: document.getElementById('set-ai-gemini').value
   };
   const k = document.getElementById('set-ai-key').value.trim();
   if (k) b.ai_api_key = k;

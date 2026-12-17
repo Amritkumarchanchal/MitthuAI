@@ -36,6 +36,7 @@ final class Config {
     // OpenAI-compatible server ("api") or Claude through Claude Code ("claude").
     var aiProvider = "api"
     var aiClaudeModel = "haiku"
+    var aiGeminiModel = ""             // "" = Antigravity's default model
     // Deadlines & reminders — see docs/REMINDERS.md. Defaults come from what
     // was actually kept vs dismissed: mail and web pages gave the real
     // deadlines; chats (194 dismissed, 0 kept) and other apps were noise.
@@ -101,7 +102,9 @@ final class Config {
         }
         if let v = store.setting("ai_base_url"), !v.isEmpty { aiBaseURL = v }
         aiModel = store.setting("ai_model") ?? ""
-        if let v = store.setting("ai_provider"), ["api", "claude"].contains(v) { aiProvider = v }
+        if let v = store.setting("ai_provider"), ["api", "claude", "gemini"].contains(v) { aiProvider = v }
+        // Models from the old Gemini CLI list aren't Antigravity's: use its default.
+        if let v = store.setting("ai_gemini_model"), !v.isEmpty, !v.hasPrefix("gemini-2.") { aiGeminiModel = v }
         if let v = store.setting("ai_claude_model"), ["haiku", "sonnet", "opus"].contains(v) { aiClaudeModel = v }
         if let raw = store.setting("video_sources"), !raw.isEmpty {
             videoSources = raw.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
@@ -148,6 +151,7 @@ final class Config {
         store.setSetting("ai_model", aiModel)
         store.setSetting("ai_provider", aiProvider)
         store.setSetting("ai_claude_model", aiClaudeModel)
+        store.setSetting("ai_gemini_model", aiGeminiModel)
     }
 
     /// "1, 3, 7, 14, 30" → [1, 3, 7, 14, 30]: positive, sorted, de-duplicated, at most 10.

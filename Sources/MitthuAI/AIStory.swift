@@ -25,17 +25,20 @@ enum AIStory {
     }
 
     static var usesClaude: Bool { Config.shared.aiProvider == "claude" }
+    static var usesGemini: Bool { Config.shared.aiProvider == "gemini" }
 
     static var isReady: Bool {
         let s = settings()
         if usesClaude { return s.enabled && ClaudeCode.find("") != nil }
+        if usesGemini { return s.enabled && GeminiCLI.find() != nil }
         return s.enabled && !s.baseURL.isEmpty && !s.model.isEmpty
     }
 
     /// The one AI everything uses, by name (Settings → General → AI).
     static var providerName: String {
         usesClaude ? "Claude \(Config.shared.aiClaudeModel) · your subscription"
-                   : "\(Config.shared.aiModel) · \(URL(string: Config.shared.aiBaseURL)?.host ?? "AI")"
+            : usesGemini ? "\(Config.shared.aiGeminiModel.isEmpty ? "Gemini" : Config.shared.aiGeminiModel) · your Google account"
+            : "\(Config.shared.aiModel) · \(URL(string: Config.shared.aiBaseURL)?.host ?? "AI")"
     }
 
     // MARK: - The digest
@@ -194,6 +197,10 @@ enum AIStory {
         -> (answer: [String: Any]?, usage: Int?, error: String?) {
         if usesClaude {
             let r = ClaudeCode.ask(system: system, prompt: user, model: Config.shared.aiClaudeModel, path: "", parse: parse)
+            return (r.answer, nil, r.error)
+        }
+        if usesGemini {
+            let r = GeminiCLI.ask(system: system, prompt: user, model: Config.shared.aiGeminiModel, parse: parse)
             return (r.answer, nil, r.error)
         }
         var base = s.baseURL.trimmingCharacters(in: .whitespaces)

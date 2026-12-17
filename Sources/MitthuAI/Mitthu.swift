@@ -622,6 +622,12 @@ final class Mitthu {
             if note == nil, let r = self.brain.recapDue() { note = self.brain.recap(kind: r.kind, date: r.date) }
             // Reading new captured text for deadlines: Brain gets them either
             // way; Mitthu mentions it only when it's free to talk.
+            // Hourly notes: the AI reads the last full hour of your screen
+            // into notes (and files any deadlines in Brain).
+            if self.brain.notesDue() {
+                let r = self.brain.runNotes()
+                if note == nil, let n = r.note, self.brain.canSpeak { note = n; self.brain.countSaid() }
+            }
             if self.brain.scanDue() {
                 let r = self.brain.runScan()
                 if note == nil, let n = r.note, self.brain.canSpeak { note = n; self.brain.countSaid() }
