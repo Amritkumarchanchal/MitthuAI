@@ -443,6 +443,8 @@ private struct AskView: View {
 private final class EmojiPet: NSTextField {
     var onClick: (() -> Void)?
     var onDoubleClick: (() -> Void)?
+    var onRightClick: ((NSEvent) -> Void)?
+    override func rightMouseDown(with event: NSEvent) { onRightClick?(event) }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) { event.clickCount >= 2 ? onDoubleClick?() : onClick?() }
 }
@@ -825,6 +827,23 @@ final class Mitthu {
 
     // MARK: Click → today
 
+    /// Right-click the pet: the same menu as the menu-bar icon, so MitthuAI
+    /// can always be opened or quit, even if the icon is hidden.
+    private func petMenu(_ event: NSEvent, in view: NSView) {
+        guard let d = NSApp.delegate as? AppDelegate else { return }
+        let m = d.quickMenu(starting: false)
+        m.insertItem(NSMenuItem(title: "Ask \(brain.settings.petName)…", action: #selector(askItem), keyEquivalent: ""), at: 0)
+        m.items.first?.target = self
+        NSMenu.popUpContextMenu(m, with: event, for: view)
+    }
+    @objc private func askItem() { doubleClickPet() }
+
+    /// Show or hide the pet (menu-bar and right-click menus).
+    func setVisible(_ on: Bool) {
+        var s = brain.settings; s.visible = on; brain.save(s)
+        apply()
+    }
+
     /// One click waits out the double-click time first, so a double click
     /// opens Ask without the card flashing up.
     private var pendingClick: DispatchWorkItem?
@@ -1042,6 +1061,7 @@ final class Mitthu {
             pet.onMove = { [weak self] in self?.alignPanel(); self?.saveOrigin() }
             pet.onClick = { [weak self] in self?.clickPet() }
             pet.onDoubleClick = { [weak self] in self?.doubleClickPet() }
+            pet.onRightClick = { [weak self, weak pet] e in if let v = pet { self?.petMenu(e, in: v) } }
             pet.preparePet(c.pet)
             pet.dragAlways = true
             view = pet
@@ -1049,6 +1069,7 @@ final class Mitthu {
             let label = EmojiPet(labelWithString: c.pet)
             label.onClick = { [weak self] in self?.clickPet() }
             label.onDoubleClick = { [weak self] in self?.doubleClickPet() }
+            label.onRightClick = { [weak self, weak label] e in if let v = label { self?.petMenu(e, in: v) } }
             label.frame = rect
             label.font = .systemFont(ofSize: width * 0.68)
             label.alignment = .center

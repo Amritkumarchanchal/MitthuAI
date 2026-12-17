@@ -51,7 +51,37 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.terminate(nil)
     }
 
+    /// An older copy still running (installed over, never quit) keeps the
+    /// port, the database and its own menu-bar icon. The newest one wins:
+    /// ask the others to quit, and force them if they don't within 3 s.
+    private func takeOverFromOldCopies() {
+        let me = ProcessInfo.processInfo.processIdentifier
+        let id = Bundle.main.bundleIdentifier ?? "com.mitthuai.app"
+        let others = NSWorkspace.shared.runningApplications.filter {
+            $0.processIdentifier != me && ($0.bundleIdentifier == id || $0.localizedName == "MitthuAI")
+        }
+        guard !others.isEmpty else { return }
+        print("MitthuAI: quitting \(others.count) older copy(s) still running.")
+        others.forEach { $0.terminate() }
+        let deadline = Date().addingTimeInterval(3)
+        while Date() < deadline && others.contains(where: { !$0.isTerminated }) { usleep(100_000) }
+        others.filter { !$0.isTerminated }.forEach { $0.forceTerminate() }
+        usleep(300_000)
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
+        takeOverFromOldCopies()
+        // The menu-bar icon first, before anything slow, so it's always there
+        // to open the dashboard or quit — even while startup is still working.
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        if let button = statusItem?.button {
+            button.image = NSImage(systemSymbolName: "bird.fill", accessibilityDescription: "MitthuAI")
+                ?? NSImage(systemSymbolName: "bird", accessibilityDescription: "MitthuAI")
+            button.action = #selector(statusClicked(_:))
+            button.target = self
+            button.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        }
+
         // Ask for Accessibility permission (shows the System Settings prompt).
         let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true]
         let trusted = AXIsProcessTrustedWithOptions(options as CFDictionary)
@@ -63,9 +93,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         store = Store()
         Config.shared.load(from: store)
         // Once: tidy what the old, looser rules filed (see cleanupJunkV4).
-        store.cleanupJunkV4()
-        store.repairClockJumpsV1()
-        store.cleanupJunkV5()
+        // In the background: on a Mac with a big old database these can take
+        // a while, and must never hold up the menu-bar icon or the dashboard.
+        DispatchQueue.global(qos: .utility).async { [store] in
+            store?.cleanupJunkV4()
+            store?.repairClockJumpsV1()
+            store?.cleanupJunkV5()
+        }
 
         // Start with macOS from now on (opt-in happens on the first launch;
         // afterwards this just mirrors whatever the user chose).
@@ -117,16 +151,53 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         popover.contentSize = NSSize(width: 280, height: 340)
         popover.behavior = .transient
         popover.contentViewController = NSHostingController(rootView: contentView)
+        ready = true
+    }
+    private var ready = false
 
-        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        if let button = statusItem?.button {
-            // Parrot (mitthu) branding — "bird" is the closest SF Symbol.
-            button.image = NSImage(systemSymbolName: "bird.fill",
-                                   accessibilityDescription: "MitthuAI")
-                ?? NSImage(systemSymbolName: "bird", accessibilityDescription: "MitthuAI")
-            button.action = #selector(togglePopover(_:))
-            button.target = self
+    /// Left click: the popover. Right click (or any click while starting):
+    /// a small menu that can always open the dashboard or quit.
+    @objc func statusClicked(_ sender: AnyObject?) {
+        if ready && NSApp.currentEvent?.type != .rightMouseUp { togglePopover(sender); return }
+        guard let item = statusItem else { return }
+        item.menu = quickMenu(starting: !ready)
+        item.button?.performClick(nil)
+        item.menu = nil
+    }
+
+    func quickMenu(starting: Bool) -> NSMenu {
+        let m = NSMenu()
+        if starting { let t = NSMenuItem(title: "MitthuAI is starting…", action: nil, keyEquivalent: ""); t.isEnabled = false; m.addItem(t) }
+        m.addItem(withTitle: "Open Dashboard", action: #selector(openDashboardItem), keyEquivalent: "d").target = self
+        m.addItem(withTitle: Mitthu.shared.isOnDesktop ? "Hide Mitthu" : "Show Mitthu", action: #selector(toggleMitthu), keyEquivalent: "").target = self
+        m.addItem(.separator())
+        m.addItem(withTitle: "Quit MitthuAI", action: #selector(quitApp), keyEquivalent: "q").target = self
+        return m
+    }
+    @objc func openDashboardItem() { openDashboard() }
+    @objc func toggleMitthu() { Mitthu.shared.setVisible(!Mitthu.shared.isOnDesktop) }
+    @objc func quitApp() { NSApp.terminate(nil) }
+
+    /// Opened again (Applications, Spotlight, Launchpad) while running: the
+    /// dashboard — and, if the menu-bar icon can't be seen, say why and offer
+    /// a way out, so it's never running with no way to reach or quit it.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        let visible = statusItem?.button?.window?.occlusionState.contains(.visible) ?? false
+        if visible { openDashboard(); return false }
+        NSApp.activate(ignoringOtherApps: true)
+        let a = NSAlert()
+        a.messageText = "MitthuAI is running"
+        a.informativeText = "Its menu-bar icon (a bird) is hidden — the menu bar may be full, or it's switched off in System Settings → Menu Bar. You can open the dashboard or quit from here, and right-click the parrot on your desktop for the same menu."
+        a.addButton(withTitle: "Open Dashboard")
+        a.addButton(withTitle: "Menu Bar Settings")
+        a.addButton(withTitle: "Quit MitthuAI")
+        switch a.runModal() {
+        case .alertFirstButtonReturn: openDashboard()
+        case .alertSecondButtonReturn:
+            if let u = URL(string: "x-apple.systempreferences:com.apple.ControlCenter-Settings.extension") { NSWorkspace.shared.open(u) }
+        default: NSApp.terminate(nil)
         }
+        return false
     }
 
     @objc func togglePopover(_ sender: AnyObject?) {

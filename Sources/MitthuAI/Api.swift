@@ -1,4 +1,5 @@
 import Foundation
+import AppKit
 
 /// JSON REST API behind the dashboard.
 final class Api {
@@ -123,6 +124,10 @@ final class Api {
             return ("200 OK", ct, Api.json(["rows": MitthuBrain.shared.insights(days: days),
                                             "due": today["deadlines"] ?? [], "revisions": today["revisions"] ?? [],
                                             "priority": MitthuBrain.shared.priority, "smart": MitthuBrain.shared.settings.smart]), [:])
+
+        case ("POST", "/api/quit"):
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { NSApp.terminate(nil) }
+            return ("200 OK", ct, Api.json(["ok": true]), [:])
 
         case ("GET", "/api/mitthu/claude"):
             return ("200 OK", ct, Api.json(ClaudeCode.status(path: MitthuBrain.shared.settings.claudePath)), [:])

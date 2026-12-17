@@ -172,12 +172,18 @@ if [ "$INSTALL" = "1" ]; then
     rm -rf "$DEST"
     ditto "$APP_DIR" "$DEST"
     xattr -cr "$DEST" 2>/dev/null || true
+    # One MitthuAI, not two: once it's in /Applications, the copy in build/
+    # is forgotten by Launchpad/Spotlight and removed, so only one shows.
+    LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+    [ -x "$LSREGISTER" ] && "$LSREGISTER" -u "$APP_DIR" >/dev/null 2>&1 || true
+    rm -rf "$APP_DIR"
+    [ -x "$LSREGISTER" ] && "$LSREGISTER" -f "$DEST" >/dev/null 2>&1 || true
     open "$DEST"
     echo "  ✓ installed and started: ${DEST}"
 fi
 
 echo "============================================="
-echo "Done: ${APP_DIR}"
+if [ "$INSTALL" = "1" ]; then echo "Done: /Applications/${APP_NAME}.app"; else echo "Done: ${APP_DIR}"; fi
 if [ "$INSTALL" = "1" ]; then
     echo "Running from /Applications/${APP_NAME}.app"
 else

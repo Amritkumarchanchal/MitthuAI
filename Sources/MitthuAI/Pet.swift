@@ -347,6 +347,8 @@ final class PetView: SCNView {
     var onMove:(()->Void)?
     var onClick:(()->Void)?
     var onDoubleClick:(()->Void)?
+    var onRightClick:((NSEvent)->Void)?
+    override func rightMouseDown(with event:NSEvent) { onRightClick?(event) }
     private var origin:NSPoint?
     private var moved=false
     private enum Activity { case rest, walk, play, nap }

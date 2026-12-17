@@ -272,6 +272,7 @@ the exact config. Claude gets these tools: `search_memory`, `get_timeline`,
 
 | Problem | Fix |
 |---|---|
+| No bird in the menu bar, and MitthuAI isn't in Force Quit | It's a menu-bar app, so Force Quit doesn't list it. Open MitthuAI again from Applications: if the icon is hidden, it offers **Open Dashboard**, **Menu Bar Settings** and **Quit**. Right-clicking the parrot gives the same menu, and Settings → General has a **Quit** button. On macOS 26, check System Settings → Menu Bar to see whether MitthuAI is allowed. To stop it from Terminal, run `pkill -x MitthuAI`. A new install quits any older copy that's still running. |
 | `xcrun: error: invalid active developer path` | The command line tools are missing; run `xcode-select --install`. |
 | `./build.sh: Permission denied` | Run `chmod +x build.sh Tools/*.sh` once. |
 | No 🦜 in the menu bar | The menu bar may be full. Quit a few menu-bar apps, or check Activity Monitor for "MitthuAI". If it isn't running, `open /Applications/MitthuAI.app`. |
@@ -340,7 +341,7 @@ docs/RELEASING.md     how releases and the website download work
 
 | Flag | Effect |
 |---|---|
-| *(none)* | build for this Mac, install into /Applications, restart it |
+| *(none)* | build for this Mac, install into /Applications, restart it. The copy in `build/` is then removed, so Launchpad and Spotlight show only one MitthuAI |
 | `--no-install` | leave the result in `build/MitthuAI.app` only |
 | `--universal` | one app for both Apple Silicon and Intel (releases use this) |
 | `--dmg` | also make `build/MitthuAI.dmg` (needs `pip3 install dmgbuild`) |
@@ -350,7 +351,7 @@ Signing uses *MitthuAI Local Signing* when that certificate exists (set
 `MITTHUAI_SIGN_IDENTITY` to use another one), and ad-hoc otherwise. CI never
 installs and always signs ad-hoc.
 
-`./Tools/verify-bundle.sh build/MitthuAI.app` checks the architectures,
+`./Tools/verify-bundle.sh build/MitthuAI.app` (after a `--no-install` build) checks the architectures,
 `Info.plist` and signature.
 
 **CI and releases.** Every push builds on a macOS runner

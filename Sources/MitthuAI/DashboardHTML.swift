@@ -544,6 +544,7 @@ enum DashboardHTML {
   <div class="section">
     <h2>Startup</h2>
     <div class="toggle-row"><div><b>Open MitthuAI at login</b><div class="hint">macOS starts MitthuAI automatically after every login or restart, so tracking is never silently off. Appears in System Settings → General → Login Items.</div></div><input type="checkbox" id="set-login" onchange="saveSettings()"></div>
+    <div class="toggle-row"><div><b>Quit MitthuAI</b><div class="hint">Stops tracking and the parrot until you open MitthuAI again. Also in the menu-bar icon and on a right-click of the parrot.</div></div><button class="btn ghost small" onclick="if(confirm('Quit MitthuAI? Tracking stops until you open it again.')) api('/api/quit',{method:'POST',body:'{}'}).then(()=>document.body.innerHTML='<p style=&quot;padding:40px&quot;>MitthuAI has quit. Open it from Applications to start again.</p>')">Quit</button></div>
   </div>
   <div class="section">
     <h2>AI (optional) — one model for everything</h2>
