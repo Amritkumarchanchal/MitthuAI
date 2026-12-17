@@ -1601,6 +1601,36 @@ final class MitthuBrain {
     /// Your question plus what MitthuAI knows (today, this week, deadlines for
     /// the next 30 days, your notes) to the model; the answer comes back with
     /// the Brain items it used, each with its link. Blocking. Logged.
+    /// This week and month next to the last ones — totals by kind, active
+    /// days, top things, deadlines done — so Ask can compare periods.
+    func periodLines(_ store: Store, now: Date) -> String {
+        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"
+        let shown = DateFormatter(); shown.dateFormat = "EEE d MMM"
+        func line(_ name: String, _ date: String, kind: String) -> String {
+            let p = Story.period(store: store, date: date, kind: kind)
+            let start = p["start"] as? String ?? date, end = p["end"] as? String ?? date
+            guard let a = f.date(from: start), let b = f.date(from: end) else { return "" }
+            let from = a.timeIntervalSince1970, to = min(b.addingTimeInterval(86400).timeIntervalSince1970, now.timeIntervalSince1970)
+            let kinds = (p["kinds"] as? [[String: Any]] ?? []).filter { ($0["secs"] as? Double ?? 0) >= 300 }
+                .map { "\($0["label"] as? String ?? "") \(Story.dur($0["secs"] as? Double ?? 0))" }.joined(separator: ", ")
+            let top = (p["top"] as? [[String: Any]] ?? []).filter { ($0["kind"] as? String) != "chat" }.prefix(5)
+                .map { "\(($0["label"] as? String ?? "").prefix(40)) \(Story.dur($0["secs"] as? Double ?? 0))" }.joined(separator: "; ")
+            let done = store.db.query("SELECT COUNT(*) AS n FROM facts WHERE status = 'done' AND done_ts BETWEEN ? AND ? AND kind != 'watched'", [from, to]).first?.int("n") ?? 0
+            let days = p["active_days"] as? Int ?? 0
+            guard !kinds.isEmpty || done > 0 else { return "- \(name) (\(shown.string(from: a))–\(shown.string(from: b))): no tracked time." }
+            return "- \(name) (\(shown.string(from: a))–\(shown.string(from: b)), \(days) active day\(days == 1 ? "" : "s")): \(kinds.isEmpty ? "—" : kinds). Items done: \(done)." + (top.isEmpty ? "" : " Top: \(top).")
+        }
+        let today = Story.isoDay(now)
+        let lastWeek = Story.isoDay(now.addingTimeInterval(-7 * 86400))
+        let lastMonth = Story.isoDay(Calendar.current.date(byAdding: .month, value: -1, to: now) ?? now)
+        var out = "Periods (time by kind):\n" + [line("This week so far", today, kind: "week"), line("Last week", lastWeek, kind: "week"),
+                                                  line("This month so far", today, kind: "month"), line("Last month", lastMonth, kind: "month")]
+            .filter { !$0.isEmpty }.joined(separator: "\n")
+        lock.lock(); let rc = state.recap; lock.unlock()
+        if let t = rc["text"], !t.isEmpty { out += "\nLast recap (\(rc["title"] ?? "")): \(t.prefix(300))" }
+        return out
+    }
+
     func askAnything(_ question: String) -> (answer: String, greeting: String, items: [(id: Int64, title: String, url: String)], error: String?) {
         let q = String(question.trimmingCharacters(in: .whitespacesAndNewlines).prefix(400))
         guard !q.isEmpty, let store = store else { return ("", "", [], nil) }
@@ -1618,10 +1648,7 @@ final class MitthuBrain {
                 "- [\($0.int("id"))] \(shortTitle(Int64($0.int("id")), $0.str("title")).prefix(90)) · \(MitthuBrain.when($0.double("due_ts"))) · \(ReminderScheduler.splitSource($0.str("source")).app)"
             }.joined(separator: "\n")
         }
-        let week = Story.period(store: store, date: Story.isoToday(), kind: "week")
-        let kinds = (week["kinds"] as? [[String: Any]] ?? []).filter { ($0["secs"] as? Double ?? 0) >= 300 }
-            .map { "\($0["label"] as? String ?? "") \(Story.dur($0["secs"] as? Double ?? 0))" }.joined(separator: ", ")
-        if !kinds.isEmpty { data += "\nThis week so far: \(kinds)." }
+        data += "\n" + periodLines(store, now: now)
         let notes = memoryRows().prefix(8).compactMap { r -> String? in
             let a = r["answer"] as? String ?? ""; return a.isEmpty ? nil : String(a.prefix(120))
         }
@@ -1636,7 +1663,7 @@ final class MitthuBrain {
         let system = """
             You are \(settings.petName), a friendly parrot on the user's Mac desktop; \(callThem). \
             They double-clicked you and asked a question. Answer it from their data below: specific, with real names, days and numbers from it, \
-            never invented. If the data doesn't say, tell them so plainly. \
+            never invented. If the data doesn't say, tell them so plainly. For comparisons, use the Periods lines (this week vs last week, this month vs last month): name the change in hours and what grew or dropped; the current period is still in progress, so say so. \
             Start with a short warm greeting (max 7 words\(hasName ? ", using their name" : "")), then answer in 2–5 short points, \
             most useful first, each max 16 words, each starting with one fitting emoji. No sign-off, no parrot emoji, never the [id] tags. \
             Reply with JSON only: {"greeting": "Hey there! Here's your day", "points": ["📚 point", "⏰ point"], "ids": [ids of the Brain items you mention, from the [id] tags]}.
@@ -2145,6 +2172,12 @@ final class MitthuBrain {
     static var dataDir: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!.appendingPathComponent("MitthuAI")
     }
+    /// Monday 00:00 of this week — the same week as Story, Trends and recaps.
+    func weekStart(_ d: Date = Date()) -> Date {
+        let cal = Calendar.current
+        let wd = (cal.component(.weekday, from: d) + 5) % 7      // Monday = 0
+        return cal.date(byAdding: .day, value: -wd, to: cal.startOfDay(for: d)) ?? d
+    }
     static var weekURL: URL { dataDir.appendingPathComponent("mitthu-week.md") }
     static var monthURL: URL { dataDir.appendingPathComponent("mitthu-month.md") }
 
@@ -2153,7 +2186,7 @@ final class MitthuBrain {
     func writeRollups() {
         guard let store = store else { return }
         let cal = Calendar.current, now = Date().timeIntervalSince1970
-        let wk = cal.dateInterval(of: .weekOfYear, for: Date())?.start ?? Date()
+        let wk = weekStart()
         let mo = cal.dateInterval(of: .month, for: Date())?.start ?? Date()
         let icon = ["study": "📚", "work": "💼", "fun": "🎬", "other": "📌"]
         let dayF = DateFormatter(); dayF.dateFormat = "EEEE d MMM"
@@ -2300,7 +2333,7 @@ final class MitthuBrain {
         if due.isEmpty { md += "- (nothing due)\n" }
         for d in due { md += "- \(MitthuBrain.when(d.double("due_ts"))) · \(d.str("kind")) · \(shortTitle(Int64(d.int("id")), d.str("title")).prefix(90))\n" }
         // Earlier this week, one line a day — so nothing from the week gets lost.
-        let wk = Calendar.current.dateInterval(of: .weekOfYear, for: Date())?.start.timeIntervalSince1970 ?? day0
+        let wk = weekStart().timeIntervalSince1970
         if wk < day0 {
             let earlier = store.db.query("SELECT start_ts, title FROM mitthu_notes WHERE start_ts >= ? AND start_ts < ? ORDER BY secs DESC", [wk, day0])
             var byDay: [String: [String]] = [:]
