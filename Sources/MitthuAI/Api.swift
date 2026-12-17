@@ -145,6 +145,15 @@ final class Api {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { NSApp.terminate(nil) }
             return ("200 OK", ct, Api.json(["ok": true]), [:])
 
+        case ("GET", "/api/mitthu/notes"):
+            // What Mitthu actually showed you: messages, reminders, finds, rounds, recaps.
+            let rows = store.db.query("""
+                SELECT ts, kind, title, said, fact_id FROM mitthu_log
+                WHERE said != '' AND kind IN ('said','reminder','smart','review','new','round','recap','question')
+                ORDER BY ts DESC LIMIT 40
+                """)
+            return ("200 OK", ct, Api.json(["rows": rows]), [:])
+
         case ("GET", "/api/mitthu/asks"):
             let rows = store.db.query("SELECT ts, title, said, error, ms, provider FROM mitthu_log WHERE kind = 'ask' ORDER BY ts DESC LIMIT 20")
             return ("200 OK", ct, Api.json(["rows": rows]), [:])

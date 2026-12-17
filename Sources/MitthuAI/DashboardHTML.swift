@@ -122,10 +122,17 @@ enum DashboardHTML {
   .ai-ask { display:flex; justify-content:space-between; align-items:center; gap:12px; }
   .ai-h { font-size:17px; margin:8px 0 10px; }
   .ai-next { margin-top:10px; font-size:13.5px; padding-top:10px; border-top:1px solid var(--line); }
-  .ask-row { padding:10px 0; border-bottom:1px solid var(--line); }
-  .ask-row:last-child { border-bottom:0; }
-  .ask-q { display:flex; gap:10px; justify-content:space-between; font-weight:600; font-size:13.5px; }
-  .ask-a { margin-top:4px; font-size:13.5px; line-height:1.45; color:var(--text); opacity:.88; }
+  .mt-tabs { display:flex; align-items:center; gap:6px; margin-bottom:8px; }
+  .mt-tabs button { background:transparent; border:1px solid var(--line); color:var(--dim); border-radius:999px; padding:5px 12px; font-size:12.5px; cursor:pointer; }
+  .mt-tabs button.active { background:var(--panel2); color:var(--text); border-color:var(--accent); }
+  .mt-row { padding:10px 2px; border-bottom:1px solid var(--line); }
+  .mt-row:last-child { border-bottom:0; }
+  .mt-top { display:flex; gap:10px; justify-content:space-between; align-items:baseline; font-size:13.5px; }
+  .mt-text { margin-top:4px; font-size:13.5px; line-height:1.5; color:var(--text); opacity:.9; }
+  .mt-note { display:flex; gap:10px; align-items:flex-start; }
+  .mt-note .mt-text { margin-top:0; flex:1; }
+  .mt-note .hint { white-space:nowrap; }
+  .mt-ic { width:20px; text-align:center; }
   .ask-err { color:#ffb86b; }
   .pt-card { background:var(--panel2); border:1px solid var(--line); border-radius:14px; padding:4px 16px 10px; margin:12px 0; }
   .pt-card h3 { font-size:13.5px; margin:10px 0 2px; letter-spacing:.2px; }
@@ -334,9 +341,12 @@ enum DashboardHTML {
     <p class="hint" style="margin-bottom:8px">Tap a category chip on any row to teach MitthuAI. <b>That row</b> moves in full — every tab in it, and any stretch played fullscreen — so the donut and focus score above agree with what you just said, and identical activity within ±10 min follows it. Other days keep their own labels; tap them if you want them changed. The title also becomes a rule, so the same page is tagged on sight from now on.</p>
     <div id="timeline"><div class="empty">no activity logged for this day</div></div>
   </div>
-  <div class="section hidden" id="asks-sec">
-    <h2>💬 You asked Mitthu</h2>
+  <div class="section" id="asks-sec">
+    <div class="mt-tabs"><h2 style="margin:0">🦜 Mitthu</h2><span style="flex:1"></span>
+      <button id="mt-tab-asks" class="active" onclick="mtTab('asks')">💬 Asked</button>
+      <button id="mt-tab-notes" onclick="mtTab('notes')">🔔 Notifications</button></div>
     <div id="asks-box"></div>
+    <div id="notes-box" class="hidden"></div>
   </div>
 </div>
 
@@ -1369,14 +1379,25 @@ function shiftDay(n) {
   loadToday();
 }
 
+function mtTab(t) {
+  ['asks', 'notes'].forEach(x => {
+    document.getElementById('mt-tab-' + x).classList.toggle('active', x === t);
+    document.getElementById(x + '-box').classList.toggle('hidden', x !== t);
+  });
+}
+const mtWhen = ts => new Date(ts * 1000).toLocaleString([], {weekday:'short', hour:'numeric', minute:'2-digit'});
 async function loadAsks() {
-  let r; try { r = await api('/api/mitthu/asks'); } catch (e) { return; }
-  const sec = document.getElementById('asks-sec'), box = document.getElementById('asks-box');
-  if (!sec || !r.rows.length) return;
-  sec.classList.remove('hidden');
-  box.innerHTML = r.rows.slice(0, 8).map(x => '<div class="ask-row"><div class="ask-q">' + esc((x.title || '').replace(/^You asked: /, '')) +
-    '<span class="hint">' + new Date(x.ts * 1000).toLocaleString([], {weekday:'short', hour:'numeric', minute:'2-digit'}) + (x.ms ? ' · ' + (x.ms / 1000).toFixed(1) + ' s' : '') + '</span></div>' +
-    (x.said ? '<div class="ask-a">' + esc(x.said) + '</div>' : '<div class="ask-a ask-err">No answer — ' + esc(x.error || 'the model didn’t reply') + '</div>') + '</div>').join('');
+  const [a, n] = await Promise.all([api('/api/mitthu/asks').catch(() => ({rows: []})), api('/api/mitthu/notes').catch(() => ({rows: []}))]);
+  document.getElementById('mt-tab-asks').textContent = '💬 Asked · ' + a.rows.length;
+  document.getElementById('mt-tab-notes').textContent = '🔔 Notifications · ' + n.rows.length;
+  document.getElementById('asks-box').innerHTML = a.rows.length ? a.rows.slice(0, 10).map(x =>
+    '<div class="mt-row"><div class="mt-top"><b>' + esc((x.title || '').replace(/^You asked: /, '')) + '</b><span class="hint">' + mtWhen(x.ts) + '</span></div>' +
+    (x.said ? '<div class="mt-text">' + esc(x.said) + '</div>' : '<div class="mt-text ask-err">No answer — ' + esc(x.error || 'the model didn’t reply') + '</div>') + '</div>').join('')
+    : '<p class="hint">Double-click the parrot to ask anything — answers land here too.</p>';
+  const icon = {said:'💡', reminder:'⏰', smart:'✨', review:'⏰', new:'📥', round:'🌙', recap:'🏆', question:'❓'};
+  document.getElementById('notes-box').innerHTML = n.rows.length ? n.rows.map(x =>
+    '<div class="mt-row mt-note"><span class="mt-ic">' + (/^\p{Extended_Pictographic}/u.test(x.said) ? '' : (icon[x.kind] || '🦜')) + '</span><div class="mt-text">' + esc(x.said) + '</div><span class="hint">' + mtWhen(x.ts) + '</span></div>').join('')
+    : '<p class="hint">Nothing shown yet.</p>';
 }
 async function loadToday() {
   loadAsks();

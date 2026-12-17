@@ -404,11 +404,9 @@ private struct AskView: View {
                 HStack(spacing: 8) { ProgressView().scaleEffect(0.6).frame(width: 16, height: 16); Text("Thinking with your data…") }
                     .font(.system(size: 13, design: .rounded)).foregroundColor(.white.opacity(0.85))
             } else if !model.answer.isEmpty {
-                ScrollView {
-                    Text(model.answer).font(.system(size: 13.5, weight: .medium, design: .rounded))
-                        .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
-                        .textSelection(.enabled)
-                }.frame(maxHeight: 190)
+                Text(model.answer).font(.system(size: 13.5, weight: .medium, design: .rounded))
+                    .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+                    .textSelection(.enabled)
                 ForEach(model.items.indices, id: \.self) { i in
                     let it = model.items[i]
                     Button(action: { if let id = it.factId { openItem(id) } }) {
@@ -631,7 +629,7 @@ final class Mitthu {
         guard animal != nil, !locked else { return }
         var note = note0
         note.text = brain.named(note.text)
-        if panel != nil && glance == nil && current != nil { queue.append(note); return }
+        if panel != nil && glance == nil && (current != nil || asking != nil) { queue.append(note); return }
         hidePanel()
         current = note
         let c = brain.settings
@@ -859,6 +857,7 @@ final class Mitthu {
     /// the answer shows in the same panel.
     private var asking: AskModel?
     private var lastAsk: AskModel?
+    private var askContent: (() -> NSView)?
     fileprivate func doubleClickPet() {
         pendingClick?.cancel(); pendingClick = nil
         if asking != nil { hidePanel(); return }
@@ -868,11 +867,14 @@ final class Mitthu {
         if let last = lastAsk, Date().timeIntervalSince(last.touched) < 300 { model = last } else { model = AskModel() }
         lastAsk = model
         let c = brain.settings
-        let view = AskView(petName: c.petName, suggestions: brain.askSuggestions, model: model,
-                           ask: { [weak self] q in self?.runAsk(q, model) },
-                           openItem: { [weak self] id in self?.hidePanel(); self?.openSource(id) },
-                           close: { [weak self] in self?.hidePanel() })
-        let p = floatingPanel(glassPanel(view, surface: c.surface), typing: true)
+        let suggestions = brain.askSuggestions
+        askContent = { [weak self] in
+            glassPanel(AskView(petName: c.petName, suggestions: suggestions, model: model,
+                               ask: { q in self?.runAsk(q, model) },
+                               openItem: { id in self?.hidePanel(); self?.openSource(id) },
+                               close: { self?.hidePanel(); self?.next() }), surface: c.surface)
+        }
+        let p = floatingPanel(askContent!(), typing: true)
         panel = p
         asking = model
         alignPanel()
@@ -912,13 +914,16 @@ final class Mitthu {
     }
 
     /// The ask panel grows with its answer; keep it sized and by the pet.
+    /// The ask panel grows with its answer: its content is rebuilt at the
+    /// size it now needs (a hosting view inside glass doesn't resize itself).
     private func relayout() {
         DispatchQueue.main.async { [weak self] in
-            guard let self = self, let p = self.panel, let v = p.contentView else { return }
-            v.layoutSubtreeIfNeeded()
-            let size = v.fittingSize
-            if size.width > 0 && size.height > 0 { p.setContentSize(size) }
+            guard let self = self, let p = self.panel, self.asking != nil, let make = self.askContent else { return }
+            let v = make()
+            p.contentView = v
+            p.setContentSize(v.frame.size)
             self.alignPanel()
+            p.makeKeyAndOrderFront(nil)
         }
     }
 
