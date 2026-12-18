@@ -104,6 +104,12 @@ private struct QuestionBubble: View {
         default: return "e.g. “Pay the college fee by Friday”"
         }
     }
+    private func pill(_ t: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(t).fixedSize().padding(.horizontal, 11).padding(.vertical, 6)
+                .background(Capsule().fill(mint.opacity(0.2)))
+        }.foregroundColor(mint)
+    }
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
@@ -126,57 +132,55 @@ private struct QuestionBubble: View {
                     .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.13)))
                 Text(example).font(.system(size: 11, design: .rounded)).foregroundColor(.white.opacity(0.55))
             }
-            HStack(spacing: 10) {
+            // Two short rows, so nothing is wider than the bubble: the main
+            // choices first, the quieter ones under them.
+            HStack(spacing: 8) {
                 if isVideo {
                     ForEach([("study", "📚 Study"), ("work", "💼 Work"), ("fun", "🎬 Fun")], id: \.0) { c in
-                        Button(action: { tap("cat:" + c.0) }) {
-                            Text(c.1).fixedSize().padding(.horizontal, 10).padding(.vertical, 6)
-                                .background(Capsule().fill(mint.opacity(0.18)))
-                        }.foregroundColor(mint)
+                        pill(c.1) { tap("cat:" + c.0) }
                     }
-                    if isTag { Button("Leave it") { tap("cat:other") } } else { Button("Later") { tap("later") } }
                 } else if isRound {
-                    Button(action: { tap("done") }) {
-                        Text("Done ✓").fixedSize().padding(.horizontal, 12).padding(.vertical, 6)
-                            .background(Capsule().fill(mint.opacity(0.2)))
-                    }.foregroundColor(mint)
-                    Button("Next ›") { tap("next") }
+                    pill("Done ✓") { tap("done") }
+                    pill("Next ›") { tap("next") }
+                } else if isFollow {
+                    pill("Done ✓") { tap("done") }
+                    pill("Not yet") { tap("notyet") }
+                } else if isRewatch {
+                    pill("Rewatch") { tap("source") }
+                    pill("Done ✓") { tap("done") }
+                } else if isCheck {
+                    pill("Yes, right") { tap("yes") }
+                    pill("Send") { tap("send") }
+                } else {
+                    pill("Send") { tap("send") }
+                }
+            }.font(.system(size: 12, weight: .semibold, design: .rounded)).fixedSize()
+            HStack(spacing: 14) {
+                if isVideo {
+                    if isTag { Button("Leave it") { tap("cat:other") } }
+                    else { Button("Later") { tap("later") }; Button("Don't ask this") { tap("stop") } }
+                } else if isRound {
                     if hasSource { Button("See it") { tap("source") } }
                     Button("Stop") { tap("stop") }
-                } else if isFollow || isRewatch {
-                    Button(action: { tap(isRewatch ? "source" : "done") }) {
-                        Text(isRewatch ? "Rewatch" : "Done ✓").fixedSize().padding(.horizontal, 12).padding(.vertical, 6)
-                            .background(Capsule().fill(mint.opacity(0.2)))
-                    }.foregroundColor(mint)
-                } else {
-                    Button(action: { tap("send") }) {
-                        Text("Send").fixedSize().padding(.horizontal, 12).padding(.vertical, 6)
-                            .background(Capsule().fill(mint.opacity(0.2)))
-                    }.foregroundColor(mint)
-                }
-                if isFollow {
-                    Button("Not yet") { tap("notyet") }
+                } else if isFollow {
                     Button("Not for me") { tap("notmine") }
                     if hasSource { Button("See it") { tap("source") } }
                     Button("Later") { tap("later") }
                 } else if isRewatch {
-                    Button("Done ✓") { tap("done") }
                     Button("Skip") { tap("skip") }
                     Button("Later") { tap("later") }
                 } else if isCheck {
                     if note.url != nil || note.app != nil { Button("See it") { tap("source") } }
-                    Button("Yes, right") { tap("yes") }
                     Button("Not mine") { tap("notmine") }
                     Button("Later") { tap("later") }
                 } else {
                     Button("Later") { tap("later") }
                     Button("Don't ask this") { tap("stop") }
                 }
-            }.font(.system(size: 11.5, weight: .semibold, design: .rounded)).fixedSize()
+            }.font(.system(size: 11.5, weight: .semibold, design: .rounded)).foregroundColor(.white.opacity(0.75)).fixedSize()
             if isFollow || isCheck || isRound {
-                HStack(spacing: 8) {
-                    Text("New date:").foregroundColor(.white.opacity(0.55))
-                    ForEach([("1", "Tomorrow"), ("3", "In 3 days"), ("7", "Next week")], id: \.0) { c in
+                HStack(spacing: 7) {
+                    ForEach([("1", "Tomorrow"), ("3", "+3 days"), ("7", "Next week")], id: \.0) { c in
                         Button(action: { tap("date:" + c.0) }) {
                             Text(c.1).fixedSize().padding(.horizontal, 8).padding(.vertical, 4)
                                 .background(Capsule().strokeBorder(Color.white.opacity(0.25)))
