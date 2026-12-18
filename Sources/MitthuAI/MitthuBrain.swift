@@ -1601,6 +1601,38 @@ final class MitthuBrain {
     /// Your question plus what MitthuAI knows (today, this week, deadlines for
     /// the next 30 days, your notes) to the model; the answer comes back with
     /// the Brain items it used, each with its link. Blocking. Logged.
+    /// For the Story page's read: what they're working towards, what's coming
+    /// up, what they told you, and what the screen notes say they did.
+    func storyContext(period: String) -> String {
+        guard let store = store else { return "" }
+        let now = Date().timeIntervalSince1970
+        var out = ["What they're working towards: \(goal)" + (priority == "study" ? " (exam preparation)" : "") + "."]
+        let me = settings.aiContext.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !me.isEmpty { out.append("About them, in their words: \(me.prefix(400))") }
+        let due = store.db.query("""
+            SELECT id, kind, title, due_ts FROM facts WHERE status = 'open' AND kind IN ('deadline','bill','task','meeting','exam','note')
+            AND due_ts > ? AND due_ts < ? AND needs_review = 0 ORDER BY due_ts LIMIT 8
+            """, [now - 86400, now + 45 * 86400])
+        if !due.isEmpty {
+            out.append("Coming up (what · when · days left):\n" + due.map {
+                let d = $0.double("due_ts")
+                return "- \(shortTitle(Int64($0.int("id")), $0.str("title")).prefix(80)) · \(MitthuBrain.when(d)) · \(max(0, Int((d - now) / 86400))) days"
+            }.joined(separator: "\n"))
+        }
+        let told = memoryRows().prefix(6).compactMap { r -> String? in
+            let a = r["answer"] as? String ?? ""; return a.isEmpty ? nil : String(a.prefix(100))
+        }
+        if !told.isEmpty { out.append("What they told you: " + told.joined(separator: "; ")) }
+        let since = period == "day" ? Calendar.current.startOfDay(for: Date()).timeIntervalSince1970
+                  : period == "week" ? weekStart().timeIntervalSince1970
+                  : (Calendar.current.dateInterval(of: .month, for: Date())?.start.timeIntervalSince1970 ?? now - 30 * 86400)
+        let notes = store.db.query("SELECT title, summary FROM mitthu_notes WHERE start_ts >= ? ORDER BY secs DESC LIMIT 8", [since])
+        if !notes.isEmpty {
+            out.append("What their screen notes say they did (most time first):\n" + notes.map { "- \($0.str("title")): \($0.str("summary").prefix(150))" }.joined(separator: "\n"))
+        }
+        return out.joined(separator: "\n")
+    }
+
     /// This week and month next to the last ones — totals by kind, active
     /// days, top things, deadlines done — so Ask can compare periods.
     func periodLines(_ store: Store, now: Date) -> String {
