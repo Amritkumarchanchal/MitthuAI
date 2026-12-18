@@ -315,6 +315,9 @@ final class MitthuBrain {
         var pulseAt = 0.0                       // last regular update shown
         var pulseN = 0                          // regular updates today (picks the type)
         var pulsePrepAt = 0.0                   // last time the AI wrote them ahead
+        var pulseTold: [String: String] = [:]   // update type → the gist of what it last told (today)
+        var pulseToldText: [String: String] = [:] // update type → the facts it last told, in words
+        var pulseToldAt: [String: Double] = [:] // update type → when
         var scanAfter: Int64 = 0                // last captured-text chunk the AI has read
         var scanAt = 0.0
         var unsure: [String: String] = [:]      // fact id → the question to ask about it
@@ -1431,7 +1434,7 @@ final class MitthuBrain {
             followDone(id); return "🎉 Nice! Marked done in Brain."
         }
         if noWords.contains(where: { low.contains($0) }) {
-            store?.setFactStatus(id: id, status: "dismissed")
+            store?.dropWithMail(id: id)
             log("answer", title: "Not for me — removed from Brain", said: text, factId: id)
             return "Okay — removed it from Brain."
         }
@@ -2377,8 +2380,8 @@ final class MitthuBrain {
             guard s > 0 else { return }
             let key = app + "|" + title
             if rows[key] == nil {
-                rows[key] = (Story.label(app: app, title: title, url: url, store: store),
-                             Story.classify(app: app, title: title, url: url, store: store), 0)
+                let k = Story.classify(app: app, title: title, url: url, store: store)
+                rows[key] = (MitthuBrain.safeLabel(app: app, title: title, url: url, kind: k, store: store), k, 0)
             }
             rows[key]?.secs += s
         }
@@ -2418,7 +2421,7 @@ final class MitthuBrain {
         let gNow = late.filter { focus.contains($0.key) }.values.reduce(0, +)
         if gNow - gThen >= 600 { return "\(Story.dur(gNow - gThen)) more \(goal) since it was written" }
         switch kind {
-        case "habit": if then.kind != on.kind { return "they're on something else now" }
+        case "habit", "now": if then.kind != on.kind || (kind == "now" && then.what != on.what) { return "they're on something else now" }
         case "glimpse":
             if late.values.reduce(0, +) - early.values.reduce(0, +) >= 1200 { return "today's numbers moved on" }
         case "countdown":
@@ -2450,6 +2453,30 @@ final class MitthuBrain {
         if !top.isEmpty {
             out["glimpse"] = "Today so far: " + top.map { "\(kindName($0.key)) \(Story.dur($0.value))" }.joined(separator: ", ") +
                 ". On the goal (\(goal)): \(Story.dur(focusToday))."
+            // The gist: what would make this worth saying again — the goal
+            // time moving by a quarter hour, or a different top two.
+            out["#glimpse"] = "\(Int(focusToday / 900))|" + top.prefix(2).map { $0.key }.joined(separator: ",")
+        }
+        // Right now, named
+        let on = nowOn(ts)
+        if !on.kind.isEmpty {
+            out["now"] = "Right now (last 15 min): \(kindName(on.kind)) \(Story.dur(on.secs))" + (on.what.isEmpty ? "" : " on “\(on.what)”") + "."
+            out["#now"] = on.kind + "|" + on.what
+        }
+        // The longest stretch on the goal today, and how long since the last one
+        let st = focusStretches(day0, ts)
+        if let best = st.max(by: { ($0.1 - $0.0) < ($1.1 - $1.0) }), best.1 - best.0 >= 1200 {
+            let hf = DateFormatter(); hf.dateFormat = "h:mm a"
+            out["stretch"] = "Longest \(goal) stretch today: \(Story.dur(best.1 - best.0)) (\(hf.string(from: Date(timeIntervalSince1970: best.0)))–\(hf.string(from: Date(timeIntervalSince1970: best.1))))" +
+                (best.2.isEmpty ? "" : " on “\(best.2)”") + "."
+            out["#stretch"] = "\(Int((best.1 - best.0) / 600))"
+        }
+        if !on.onGoal, let last = st.last, ts - last.1 >= 1200 {
+            let hf = DateFormatter(); hf.dateFormat = "h:mm a"
+            out["break"] = "Last on \(goal) at \(hf.string(from: Date(timeIntervalSince1970: last.1)))" + (last.2.isEmpty ? "" : " (“\(last.2)”)") +
+                " — about \(Story.dur(ts - last.1)) ago."
+            // Once per break — and once more if it runs past an hour and a half.
+            out["#break"] = "\(Int(last.1))|\(ts - last.1 >= 5400)"
         }
         // Usually at this hour (last 14 days) vs right now (last 30 min)
         let h = cal.component(.hour, from: now)
@@ -2465,6 +2492,7 @@ final class MitthuBrain {
             let hf = DateFormatter(); hf.dateFormat = "h a"
             out["habit"] = "Usually around \(hf.string(from: now)) you're on \(kindName(usual.key)) (\(usual.value) of the last 14 days)." +
                 (nowKind.map { $0.value >= 300 ? " Right now (last 30 min): \(kindName($0.key)) \(Story.dur($0.value))." : "" } ?? "")
+            out["#habit"] = usual.key + "|" + (nowKind.map { $0.value >= 300 ? $0.key : "" } ?? "")
         }
         // This week vs last week, same point
         let wk = weekStart(now).timeIntervalSince1970
@@ -2478,32 +2506,96 @@ final class MitthuBrain {
                 .map { ($0, (thisWeek[$0] ?? 0) - (lastWeek[$0] ?? 0)) }.filter { abs($0.1) >= 1800 }.sorted { abs($0.1) > abs($1.1) }.prefix(2)
             if !changes.isEmpty { line += " Biggest changes: " + changes.map { "\(kindName($0.0)) \($0.1 >= 0 ? "+" : "−")\(Story.dur(abs($0.1)))" }.joined(separator: ", ") + "." }
             out["week"] = line
+            out["#week"] = "\(Int(fThis / 1800))|\(diff >= 0)"
         }
         // Coming up: a meeting in the next 3 h, else the nearest real deadline
         if let m = store.db.query("SELECT id, title, due_ts FROM facts WHERE status = 'open' AND kind = 'meeting' AND due_ts > ? AND due_ts < ? ORDER BY due_ts LIMIT 1", [ts, ts + 3 * 3600]).first {
             let tf = DateFormatter(); tf.dateFormat = "h:mm a"
             out["countdown"] = "Meeting “\(shortTitle(Int64(m.int("id")), m.str("title")))” at \(tf.string(from: Date(timeIntervalSince1970: m.double("due_ts")))) — in \(Story.dur(m.double("due_ts") - ts))."
+            out["#countdown"] = "m\(m.int("id"))|\(Int((m.double("due_ts") - ts) / 3600))"
         } else if let d = store.db.query("""
             SELECT id, title, due_ts FROM facts WHERE status = 'open' AND kind IN ('deadline','bill','exam') AND needs_review = 0
             AND due_ts > ? AND due_ts < ? ORDER BY due_ts LIMIT 1
             """, [ts, ts + 21 * 86400]).first {
             let days = Int((d.double("due_ts") - ts) / 86400)
             out["countdown"] = "Next: “\(shortTitle(Int64(d.int("id")), d.str("title")))” — \(days == 0 ? "today" : days == 1 ? "tomorrow" : "in \(days) days") (\(MitthuBrain.when(d.double("due_ts"))))."
+            out["#countdown"] = "d\(d.int("id"))|\(days)"
         }
         return out
     }
 
-    /// Which kind of update fits this slot: a meeting soon comes first; the
+    /// How long each type waits before it may come back, in minutes — the
+    /// week barely moves in an evening, what you're on right now does.
+    static let pulseCooldown: [String: Double] = ["glimpse": 30, "now": 30, "habit": 60, "week": 120,
+                                                  "countdown": 90, "stretch": 60, "break": 30]
+
+    /// Which kind of update fits this slot, or nil when nothing has something
+    /// new to say. A type comes up only when its gist has changed since it
+    /// last spoke and its wait is over; a meeting soon comes first; the
     /// evening leans on the week; otherwise they take turns.
-    func pulseKind(_ n: Int, at d: Date, facts: [String: String]) -> String? {
-        if let c = facts["countdown"], c.hasPrefix("Meeting") { return "countdown" }
+    func pulseKind(_ n: Int, at d: Date, facts: [String: String],
+                   told: [String: String] = [:], toldAt: [String: Double] = [:]) -> String? {
+        let t = d.timeIntervalSince1970
+        func fresh(_ k: String) -> Bool {
+            guard facts[k] != nil else { return false }
+            if let g = told[k], g == facts["#" + k] { return false }
+            return t - (toldAt[k] ?? 0) >= (MitthuBrain.pulseCooldown[k] ?? 30) * 60 - 30
+        }
+        if let c = facts["countdown"], c.hasPrefix("Meeting"), fresh("countdown") { return "countdown" }
         let h = Calendar.current.component(.hour, from: d)
-        let order = h >= 18 ? ["week", "glimpse", "countdown", "week", "habit"] : ["glimpse", "habit", "countdown", "glimpse", "week"]
-        for i in 0..<order.count { let k = order[(n + i) % order.count]; if facts[k] != nil { return k } }
+        let order = h >= 18 ? ["week", "glimpse", "now", "countdown", "stretch", "break", "habit"]
+                            : ["glimpse", "now", "habit", "countdown", "stretch", "break", "week"]
+        for i in 0..<order.count { let k = order[(n + i) % order.count]; if fresh(k) { return k } }
         return nil
     }
 
-    private static let pulseLabels = ["glimpse": "TODAY SO FAR", "habit": "USUALLY NOW", "week": "THIS WEEK", "countdown": "COMING UP"]
+    /// A window's name, safe to hand the AI: a chat is just "a chat" —
+    /// people's names stay on the Mac.
+    static func safeLabel(app: String, title: String, url: String?, kind: String, store: Store) -> String {
+        if kind == "chat" || Extractors.sourceClass(app: app, title: title, url: url) == .chat { return "a chat" }
+        return Story.label(app: app, title: title, url: url, store: store)
+    }
+
+    /// Stretches on the goal today: (start, end, what), oldest first. Short
+    /// hops away (a reply, a song change) don't break one; three minutes do.
+    func focusStretches(_ a: Double, _ b: Double) -> [(Double, Double, String)] {
+        guard let store = store else { return [] }
+        let focus = focusKinds
+        var cache: [String: (String, String)] = [:]
+        var rows: [(s: Double, e: Double, focus: Bool, what: String)] = []
+        for e in store.db.query("""
+            SELECT ts_start, ts_end, app, title, url FROM events
+            WHERE ts_end > ? AND ts_start < ? AND is_idle = 0 AND app NOT IN ('Idle','Paused','loginwindow') ORDER BY ts_start
+            """, [a, b]) {
+            let key = e.str("app") + "|" + e.str("title"), u = e.str("url").isEmpty ? nil : e.str("url")
+            let k0 = cache[key]?.0 ?? Story.classify(app: e.str("app"), title: e.str("title"), url: u, store: store)
+            let c = cache[key] ?? (k0, MitthuBrain.safeLabel(app: e.str("app"), title: e.str("title"), url: u, kind: k0, store: store))
+            cache[key] = c
+            rows.append((max(a, e.double("ts_start")), min(b, e.double("ts_end")), focus.contains(c.0), c.1))
+        }
+        if let l = Tracker.live, !l.idle, !["", "Idle", "Paused", "loginwindow"].contains(l.app) {
+            let k = Story.classify(app: l.app, title: l.title, url: l.url, store: store)
+            rows.append((max(a, l.start), b, focus.contains(k), MitthuBrain.safeLabel(app: l.app, title: l.title, url: l.url, kind: k, store: store)))
+        }
+        var out: [(Double, Double, String)] = []
+        var cur: (s: Double, e: Double, best: [String: Double])? = nil
+        func close() {
+            if let c = cur { out.append((c.s, c.e, c.best.max { $0.value < $1.value }?.key ?? "")) }
+            cur = nil
+        }
+        for r in rows {
+            if r.focus {
+                if let c = cur, r.s - c.e <= 180 {
+                    cur!.e = max(c.e, r.e); cur!.best[r.what, default: 0] += r.e - r.s
+                } else { close(); cur = (r.s, r.e, [r.what: r.e - r.s]) }
+            } else if let c = cur, r.e - r.s > 180 || r.s - c.e > 180 { close() }
+        }
+        close()
+        return out
+    }
+
+    private static let pulseLabels = ["glimpse": "TODAY SO FAR", "habit": "USUALLY NOW", "week": "THIS WEEK", "countdown": "COMING UP",
+                                      "now": "RIGHT NOW", "stretch": "BEST STRETCH", "break": "BREAK"]
 
     /// The built-in wording, when there's no AI line ready. It knows what
     /// they're on now: no push to start when they're already on the goal.
@@ -2514,45 +2606,97 @@ final class MitthuBrain {
         case "glimpse": return "📊 " + f + cheer
         case "habit": return "🕒 " + f
         case "week": return "📈 " + f + cheer
+        case "now": return "👀 " + f + cheer
+        case "stretch": return "🏆 " + f
+        case "break": return "☕ " + f
         default: return (f.hasPrefix("Meeting") ? "📅 " : "⏳ ") + f
         }
     }
 
     /// How the updates are written, ahead or just now.
     private func pulseSystem(many: Bool) -> String {
-        """
-        You are \(settings.petName), a small parrot on the user's Mac; \(callThem). Every \(settings.pulseEvery) minutes you show one short update. \
-        \(many ? "Write one for each numbered slot, of the type given" : "Write the one update asked for, of the type given"): glimpse = how today is going so far; \
-        habit = what they usually do at this time against what they're doing now; week = this week against last week by the same point; \
-        countdown = the meeting or deadline coming up. \
-        Their goal: \(goal) — frame each update around it (study: exam prep; work: deliverables). \
-        Look at what they're on right now first. If they're on the goal right now, never tell them to start or "study now" — cheer them on, \
-        name what they're on if it helps. Nudge gently only when they're away from it. \
+        let nameRule = hasName
+            ? "Their name is \(settings.name): use it only where it says \"name: yes\"; otherwise no name at all, and don't open with \"Hey\" either."
+            : callThem
+        return """
+        You are \(settings.petName), a small parrot on the user's Mac. \(nameRule) Every \(settings.pulseEvery) minutes you may show one short update. \
+        \(many ? "Write one for each numbered slot, of the type given, from that slot's facts" : "Write the one update asked for, of the type given, from its facts"): \
+        glimpse = how today is going so far; now = what they're on right now, by name; habit = what they usually do at this time against now; \
+        week = this week against last week by the same point; countdown = the meeting or deadline coming up; \
+        stretch = their longest unbroken stretch on the goal today (praise it); break = how long since they were last on the goal. \
+        Their goal: \(goal). Keep it in mind, but not every update has to be about it. \
+        If they're on the goal right now, never tell them to start or "study now" — cheer them on. \
+        Ask a question or push them to do something ONLY where it says "nudge: yes"; everywhere else just say the fact, warmly, or cheer — no question mark. \
+        Each fact is told once: never repeat a number, comparison or phrase from "Already told today" — say something new, or, \
+        if there is truly nothing new, give "" as the text. Start differently from the earlier updates. \
         Use only the facts given, rounded ("about 2 hours"); never invent. \
         \(many ? "It may show up to half an hour later, so say \"so far\", not exact minutes ago. " : "")\
-        Max 22 words\(many ? " each" : ""), one emoji, different from what you already said.
+        Max 22 words\(many ? " each" : ""), at most one emoji.
         \(voiceRule())
         Reply with JSON only: \(many ? "{\"lines\": [{\"n\": slot number, \"text\": \"…\"}]}" : "{\"text\": \"…\"}").
         """
     }
 
-    private func saidToday(_ now: Date) -> [String] {
-        store?.db.query("SELECT said FROM mitthu_log WHERE kind = 'pulse' AND ts >= ? ORDER BY ts DESC LIMIT 6",
-                        [Calendar.current.startOfDay(for: now).timeIntervalSince1970]).map { "- " + $0.str("said").prefix(120) } ?? []
+    /// Everything the updates said today (newest first), for "don't repeat"
+    /// and for the too-close check — not just the last few.
+    private func saidToday(_ now: Date, limit: Int = 12) -> [String] {
+        store?.db.query("SELECT said FROM mitthu_log WHERE kind = 'pulse' AND said <> '' AND ts >= ? ORDER BY ts DESC LIMIT ?",
+                        [Calendar.current.startOfDay(for: now).timeIntervalSince1970, limit]).map { $0.str("said") } ?? []
+    }
+
+    /// What the updates already told today, for the AI: the facts behind each
+    /// type, then the words it used.
+    private func toldBlock(_ now: Date) -> String {
+        lock.lock(); let told = state.pulseToldText; lock.unlock()
+        let facts = told.sorted { $0.key < $1.key }.map { "- \($0.key): \($0.value)" }
+        let said = saidToday(now).map { "- " + $0.prefix(110) }
+        guard !facts.isEmpty || !said.isEmpty else { return "" }
+        return "\n\nAlready told today (don't repeat any of it):\n" + (facts + said).joined(separator: "\n")
     }
 
     private func factLines(_ facts: [String: String]) -> String {
-        facts.map { "- \($0.key): \($0.value)" }.sorted().joined(separator: "\n")
+        facts.filter { !$0.key.hasPrefix("#") }.map { "- \($0.key): \($0.value)" }.sorted().joined(separator: "\n")
+    }
+
+    /// Words that carry no news in an update — the same in every one.
+    private static let pulseFiller: Set<String> = [
+        "boss", "so", "far", "today", "about", "nearly", "over", "almost", "around", "min", "mins", "minutes",
+        "hour", "hours", "want", "ready", "more", "add", "next", "chalo", "thoda", "let", "lets", "quick",
+        "small", "one", "block", "now", "nice", "great", "keep", "going", "time", "back", "try", "some", "bit",
+        "you", "your", "you're", "youre", "on", "and", "with", "for", "the", "a", "an", "of", "to", "is", "are", "after"]
+
+    /// The earlier update this one is too close to, if any: most of its
+    /// words that carry news are already in one said today.
+    func pulseTooClose(_ text: String, now: Date) -> String? {
+        saidToday(now, limit: 40).first { MitthuBrain.pulseOverlap(text, $0, name: settings.name) }
+    }
+
+    static func pulseOverlap(_ text: String, _ old: String, name: String) -> Bool {
+        let name = name.lowercased()
+        func words(_ s: String) -> Set<String> {
+            Set(s.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
+                .filter { !$0.isEmpty && !pulseFiller.contains($0) && $0 != name })
+        }
+        let w = words(text), o = words(old)
+        guard w.count >= 2, !o.isEmpty else { return false }
+        let both = Double(w.intersection(o).count)
+        return both / Double(w.union(o).count) >= 0.5 || both / Double(w.count) >= 0.75
+    }
+
+    /// Whether this update may ask or push (about one in three, and never
+    /// while they're on the goal), and whether it may use their name.
+    private func pulseFlags(_ n: Int, onGoal: Bool) -> (nudge: Bool, name: Bool) {
+        (!onGoal && n % 3 == 0, hasName && n % 4 == 1)
     }
 
     /// Asks the AI for this update now, from this minute's facts.
-    private func pulseNow(_ kind: String, _ facts: [String: String], _ on: NowOn, old: String?, why: String?, now: Date) -> (text: String?, provider: String, raw: String, error: String?, ms: Int, input: String) {
-        let said = saidToday(now)
-        let user = "Facts (worked out from their screen time, this minute):\n" + factLines(facts) +
+    private func pulseNow(_ kind: String, _ facts: [String: String], _ on: NowOn, old: String?, why: String?, now: Date,
+                          flags: (nudge: Bool, name: Bool)) -> (text: String?, provider: String, raw: String, error: String?, ms: Int, input: String) {
+        let user = "Facts for this \(kind) update (worked out from their screen time, this minute):\n- \(facts[kind] ?? "")" +
             "\n\n" + nowLine(on) +
-            (old.map { "\n\nYou'd written this earlier, but it's out of date (\(why ?? "things changed")) — don't reuse it: \($0)" } ?? "") +
-            (said.isEmpty ? "" : "\n\nAlready said today (don't repeat):\n" + said.joined(separator: "\n")) +
-            "\n\nWrite the \(kind) update."
+            (old.map { "\n\nDon't reuse this (\(why ?? "things changed")): \($0)" } ?? "") +
+            toldBlock(now) +
+            "\n\nWrite the \(kind) update · nudge: \(flags.nudge ? "yes" : "no") · name: \(flags.name ? "yes" : "no")."
         let r = askModel(system: pulseSystem(many: false), user: user, maxTokens: 160)
         let t = (r.answer?["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
         return (t.flatMap { $0.count >= 8 ? String($0.prefix(200)) : nil }, r.provider, r.raw, r.error, r.ms, user)
@@ -2570,26 +2714,66 @@ final class MitthuBrain {
         lock.unlock()
         guard force || (ok && MitthuBrain.idleSeconds() < 300), let store = store else { return nil }
         let facts = pulseFacts(now: now)
-        guard let kind = pulseKind(n, at: now, facts: facts) else { return nil }
+        lock.lock(); let told = state.pulseTold, toldAt = state.pulseToldAt; lock.unlock()
+        // Only speak when something is new. Nothing changed since each type
+        // last spoke (or its wait isn't over): stay quiet this slot.
+        guard let kind = pulseKind(n, at: now, facts: facts, told: force ? [:] : told, toldAt: force ? [:] : toldAt) else {
+            lock.lock(); state.pulseAt = ts; lock.unlock(); persist()
+            log("pulse", title: "Update skipped — nothing new since the last ones", input: factLines(facts))
+            return nil
+        }
         let on = nowOn(ts)
+        let flags = pulseFlags(n, onGoal: on.onGoal)
         // A line the AI wrote for this slot (±half a slot), if there is one.
         let half = Double(settings.pulseEvery) * 30
         let ai = store.db.query("SELECT key, text, created_ts, facts FROM mitthu_lines WHERE key LIKE 'pulse:%' AND show_ts BETWEEN ? AND ? AND created_ts > ? ORDER BY ABS(show_ts - ?) LIMIT 1",
                                 [ts - half, ts + half, ts - 2 * 3600, ts]).first
         if let k = ai?.str("key") { store.db.run("DELETE FROM mitthu_lines WHERE key = ?", [k]) }
-        // Check it still fits right now; if not, write it fresh (or say it plainly).
-        let why = ai.flatMap { pulseStale(kind: kind, written: $0.double("created_ts"), factsThen: $0.str("facts"), factsNow: facts, now: ts, on: on) }
+        // Check it still fits right now — and was written for this type of
+        // update; if not, write it fresh (or say it plainly).
+        let aiKind = ai.map { $0.str("key").components(separatedBy: ":").dropFirst(2).first ?? "" }
+        var why = ai.flatMap { a in aiKind != kind ? "a different update fits now" :
+            pulseStale(kind: kind, written: a.double("created_ts"), factsThen: a.str("facts"), factsNow: facts, now: ts, on: on) }
         var text = "", how = "", extra: (provider: String, raw: String, error: String?, ms: Int)? = nil
         var input = (facts[kind] ?? "") + "\n" + nowLine(on)
-        if let a = ai, why == nil {
-            text = a.str("text"); how = "written ahead, still fits"
-        } else if canAsk {
-            let r = pulseNow(kind, facts, on, old: ai?.str("text"), why: why, now: now)
-            extra = (r.provider, r.raw, r.error, r.ms); input = r.input
-            if let t = r.text { text = t; how = "written just now" + (why.map { " (\($0))" } ?? "") }
+        var avoid: String? = ai?.str("text")
+        if let a = ai, why == nil, a.str("text").isEmpty {
+            lock.lock(); state.pulseAt = ts; lock.unlock(); persist()
+            log("pulse", title: "Update (\(kind)) skipped — the AI had nothing new", input: input)
+            return nil
         }
-        if text.isEmpty { text = pulseDefault(kind, facts, on); how = "built-in" + (why.map { " (\($0))" } ?? "") }
-        lock.lock(); state.pulseAt = ts; state.pulseN += 1; lock.unlock(); persist()
+        if let a = ai, why == nil {
+            // Last check on the Mac: too close to something said today?
+            if let close = pulseTooClose(a.str("text"), now: now) {
+                why = "too close to “\(close.prefix(50))”"; avoid = a.str("text")
+            } else { text = a.str("text"); how = "written ahead, still fits" }
+        }
+        var declined = false
+        if text.isEmpty && canAsk {
+            let r = pulseNow(kind, facts, on, old: avoid, why: why, now: now, flags: flags)
+            extra = (r.provider, r.raw, r.error, r.ms); input = r.input
+            if let t = r.text {
+                if let close = pulseTooClose(t, now: now) { why = "too close to “\(close.prefix(50))”"; declined = true }
+                else { text = t; how = "written just now" + (why.map { " (\($0))" } ?? "") }
+            } else if r.error == nil { declined = true; why = "the AI had nothing new" }
+        }
+        if text.isEmpty && !declined {
+            let d = pulseDefault(kind, facts, on)
+            if force || pulseTooClose(d, now: now) == nil { text = d; how = "built-in" + (why.map { " (\($0))" } ?? "") }
+            else { why = "built-in wording too close to an earlier one" }
+        }
+        lock.lock()
+        state.pulseAt = ts
+        if !text.isEmpty {
+            state.pulseN += 1
+            state.pulseTold[kind] = facts["#" + kind] ?? ""; state.pulseToldText[kind] = facts[kind] ?? ""; state.pulseToldAt[kind] = ts
+        }
+        lock.unlock(); persist()
+        if text.isEmpty {
+            log("pulse", title: "Update (\(kind)) skipped — \(why ?? "nothing new")", provider: extra?.provider ?? "",
+                input: input, output: extra?.raw ?? "", error: extra?.error, ms: extra?.ms ?? 0)
+            return nil
+        }
         log("pulse", title: "Update (\(kind)) — \(how)", said: named(text), provider: extra?.provider ?? "",
             input: input, output: extra?.raw ?? "", error: extra?.error, ms: extra?.ms ?? 0)
         return MitthuNote(id: "pulse", label: MitthuBrain.pulseLabels[kind] ?? "UPDATE", text: text, effect: nil)
@@ -2607,34 +2791,44 @@ final class MitthuBrain {
     func preparePulse() -> Int {
         guard let store = store else { return 0 }
         let now = Date(), ts = now.timeIntervalSince1970
-        lock.lock(); state.pulsePrepAt = ts; let n0 = state.pulseN; let last = state.pulseAt; lock.unlock(); persist()
+        lock.lock(); state.pulsePrepAt = ts; let n0 = state.pulseN; let last = state.pulseAt
+        var told = state.pulseTold, toldAt = state.pulseToldAt
+        lock.unlock(); persist()
         let every = Double(settings.pulseEvery) * 60
         var slot = max(ts, last + every)
-        var slots: [(at: Double, kind: String)] = []
+        var slots: [(at: Double, kind: String, n: Int)] = []
         let facts = pulseFacts(now: now)
-        var i = 0
+        let on = nowOn(ts)
+        var i = 0, shown = 0
+        // The facts are as of now, so each type can fill one slot at most:
+        // later slots get a different type or nothing — never a rewording.
         while slot <= ts + 35 * 60 && slots.count < 4 {
-            if let k = pulseKind(n0 + i, at: Date(timeIntervalSince1970: slot), facts: facts) { slots.append((slot, k)) }
+            if let k = pulseKind(n0 + i, at: Date(timeIntervalSince1970: slot), facts: facts, told: told, toldAt: toldAt) {
+                slots.append((slot, k, n0 + shown)); shown += 1
+                told[k] = facts["#" + k] ?? ""; toldAt[k] = slot
+            }
             slot += every; i += 1
         }
         guard !slots.isEmpty else { return 0 }
         let tf = DateFormatter(); tf.dateFormat = "h:mm a"
-        let said = saidToday(now)
-        let user = "Facts (worked out from their screen time, as of now):\n" + factLines(facts) +
-            "\n\n" + nowLine(nowOn(ts)) +
-            (said.isEmpty ? "" : "\n\nAlready said today (don't repeat):\n" + said.joined(separator: "\n")) +
-            "\n\nWrite these updates:\n" + slots.enumerated().map { "[\($0.offset + 1)] \(tf.string(from: Date(timeIntervalSince1970: $0.element.at))) · \($0.element.kind)" }.joined(separator: "\n")
+        let user = nowLine(on) + toldBlock(now) +
+            "\n\nWrite these updates:\n" + slots.enumerated().map { s in
+                let f = pulseFlags(s.element.n, onGoal: on.onGoal)
+                return "[\(s.offset + 1)] \(tf.string(from: Date(timeIntervalSince1970: s.element.at))) · \(s.element.kind) · nudge: \(f.nudge ? "yes" : "no") · name: \(f.name ? "yes" : "no")\n    Facts: \(facts[s.element.kind] ?? "")"
+            }.joined(separator: "\n")
         let system = pulseSystem(many: true)
         let r = askModel(system: system, user: user, maxTokens: 500)
-        var saved = 0
+        var saved = 0, quiet = 0
         for l in r.answer?["lines"] as? [[String: Any]] ?? [] {
             guard let n = MitthuBrain.ids([l["n"] as Any]).first.map({ Int($0) - 1 }), slots.indices.contains(n),
-                  let t = (l["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), t.count >= 8 else { continue }
+                  let t = (l["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), t.count >= 8 || t.isEmpty else { continue }
+            // "" is the AI saying there's nothing new for that slot: kept, so
+            // the slot stays quiet instead of asking again when it comes.
             store.db.run("INSERT OR REPLACE INTO mitthu_lines (key, text, created_ts, facts, show_ts) VALUES (?,?,?,?,?)",
-                         ["pulse:\(Int(slots[n].at))", String(t.prefix(200)), ts, facts[slots[n].kind] ?? "", slots[n].at])
-            saved += 1
+                         ["pulse:\(Int(slots[n].at)):\(slots[n].kind)", String(t.prefix(200)), ts, facts[slots[n].kind] ?? "", slots[n].at])
+            if t.isEmpty { quiet += 1 } else { saved += 1 }
         }
-        log("prep", title: "Wrote \(saved) of \(slots.count) updates ahead", provider: r.provider, input: user, output: r.raw, error: r.error, ms: r.ms)
+        log("prep", title: "Wrote \(saved) of \(slots.count) updates ahead" + (quiet > 0 ? " (\(quiet) with nothing new)" : ""), provider: r.provider, input: user, output: r.raw, error: r.error, ms: r.ms)
         return saved
     }
 
@@ -2752,6 +2946,20 @@ final class MitthuBrain {
         state.nag[key] = ts + Double(settings.nagEvery) * 60; state.nagN[key] = n; state.nagAt = ts
         lock.unlock(); persist()
         let hi = settings.voice == "hinglish", t0 = shortTitle(id, r.str("title")), w = MitthuBrain.when(due)
+        // Look at what you did first. If you opened the email since it was
+        // last brought up, you've seen it: ask once what to do with it rather
+        // than telling you about it again.
+        let lastNag = store.db.query("SELECT MAX(ts) AS t FROM mitthu_log WHERE kind = 'nag' AND fact_id = ?", [id]).first?.double("t") ?? 0
+        let created = store.db.query("SELECT created_ts FROM facts WHERE id = ?", [id]).first?.double("created_ts") ?? 0
+        if !force, let seen = openedMail(factId: id, since: max(lastNag, created + 60)) {
+            let tf = DateFormatter(); tf.dateFormat = "h:mm a"
+            let text = hi
+                ? "👀 {name}, aapne \(tf.string(from: Date(timeIntervalSince1970: seen))) pe “\(t0)” khola tha — due \(w). Ho gaya, rakhein, ya hata dein?"
+                : "👀 You opened “\(t0)” at \(tf.string(from: Date(timeIntervalSince1970: seen))), {name} — due \(w). Done, keep it, or drop it?"
+            log("nag", title: "Urgent, seen — you opened it: \(r.str("title").prefix(70))", said: named(text), decision: ["openedAt": seen, "since": max(lastNag, created + 60)], factId: id)
+            return MitthuNote(id: "nag:\(id)", label: "YOU OPENED THIS", text: text, effect: nil, factId: id,
+                              url: nil, urgent: true, choices: ["✅ Done", "📌 Keep", "🙅 Drop"])
+        }
         let text: String
         if hi {
             let lead = n == 1 ? "🔥 {name}, ye miss mat karna" : n == 2 ? "🔥 {name}, ye abhi bhi pending hai" : "🔥 {name}, reminder \(n)"
@@ -2767,6 +2975,30 @@ final class MitthuBrain {
                           choices: ["✅ Done", "⏰ 1 h", "🌙 Tonight", "🗓 Tomorrow", "🙅 Drop"])
     }
 
+    /// When you opened the email an item came from, after `since` — the
+    /// latest time, or nil if you haven't. Matched on the open email's subject
+    /// (or the item's own Gmail link), never on the inbox list.
+    func openedMail(factId: Int64, since: Double) -> Double? {
+        guard let store = store,
+              let f = store.db.query("SELECT title, source, url FROM facts WHERE id = ?", [factId]).first else { return nil }
+        let keys = Extractors.mailKeys(title: f.str("title"), source: f.str("source"))
+        let link = f.str("url")
+        let messageLink = link.contains("mail.google.com") && (link.split(separator: "#").last?.contains("/") ?? false)
+        guard !keys.isEmpty || messageLink else { return nil }
+        func hit(_ app: String, _ title: String, _ url: String?) -> Bool {
+            if messageLink, url == link { return true }
+            guard Extractors.sourceClass(app: app, title: title, url: url) == .mail,
+                  let subject = Extractors.mailSubject(window: title) else { return false }
+            return keys.contains { Extractors.sameMail($0, subject) }
+        }
+        if let l = Tracker.live, l.start > since, hit(l.app, l.title, l.url) { return l.start }
+        let rows = store.db.query("""
+            SELECT ts_start, app, title, url FROM events WHERE ts_start > ? AND duration >= 3
+            ORDER BY ts_start DESC LIMIT 500
+            """, [since])
+        return rows.first { hit($0.str("app"), $0.str("title"), $0.str("url")) }?.double("ts_start")
+    }
+
     /// What you picked on an urgent reminder. Returns what Mitthu says back.
     func nagChoice(_ id: Int64, _ choice: String) -> String {
         let now = Date(), ts = now.timeIntervalSince1970, key = String(id)
@@ -2775,7 +3007,15 @@ final class MitthuBrain {
         if choice.contains("Done") {
             store?.setFactStatus(id: id, status: "done"); reply = "🎉 Done — off the list."
         } else if choice.contains("Drop") {
-            store?.setFactStatus(id: id, status: "dismissed"); reply = "Okay — removed it from Brain."
+            let more = store?.dropWithMail(id: id) ?? 0
+            reply = "Okay — removed it from Brain" + (more > 0 ? " (and \(more) more from the same email)." : ".")
+        } else if choice.contains("Keep") {
+            // You opened it and want it kept: no more "keep reminding" until
+            // the morning of the day it's due (or a few hours, if that's sooner).
+            let due = store?.db.query("SELECT due_ts FROM facts WHERE id = ?", [id]).first?.double("due_ts") ?? 0
+            let morning = Calendar.current.startOfDay(for: Date(timeIntervalSince1970: due)).timeIntervalSince1970 + 9 * 3600
+            next = morning > ts + 3 * 3600 ? morning : ts + 4 * 3600
+            reply = "📌 Kept — I'll bring it up again \(MitthuBrain.when(next!))."
         } else if choice.contains("1 h") {
             next = ts + 3600; reply = "Okay — again in an hour."
         } else if choice.contains("Tonight") {
@@ -3101,7 +3341,7 @@ final class MitthuBrain {
         log("answer", title: "Confirmed", said: "Yes, that's right", factId: id)
     }
     func notMine(_ id: Int64) {
-        store?.setFactStatus(id: id, status: "dismissed")
+        store?.dropWithMail(id: id)
         log("answer", title: "Not mine — removed from Brain", said: "Not mine", factId: id)
     }
 
@@ -3127,7 +3367,7 @@ final class MitthuBrain {
         } else if ["yes", "yep", "right", "correct", "ok", "yes it is", "haan", "ha"].contains(text.lowercased()) {
             store.setNeedsReview(id: id, false); reply = "👍 Keeping it as it is."
         } else if ["no", "not mine", "nope", "nahi"].contains(text.lowercased()) {
-            store.setFactStatus(id: id, status: "dismissed"); reply = "Removed it from Brain."
+            store.dropWithMail(id: id); reply = "Removed it from Brain."
         } else {
             store.db.run("UPDATE facts SET note = ? WHERE id = ?", [String(text.prefix(140)), id])
             reply = "Noted on “\(title.prefix(50))”."

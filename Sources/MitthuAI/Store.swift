@@ -824,6 +824,38 @@ final class Store {
         return nil
     }
 
+    /// Brain items from the last three weeks that came from this email:
+    /// read while it was open, or off its row in the inbox. Newest first.
+    func factsFromMail(subject: String) -> [(id: Int64, title: String, status: String)] {
+        guard !Extractors.contentWords(subject).isEmpty else { return [] }
+        let rows = db.query("""
+            SELECT id, title, source, status FROM facts
+            WHERE kind IN ('deadline','bill','meeting','task','exam') AND created_ts > ?
+            ORDER BY id DESC LIMIT 400
+            """, [Date().timeIntervalSince1970 - 21 * 86400])
+        return rows.compactMap { r in
+            Extractors.mailKeys(title: r.str("title"), source: r.str("source"))
+                .contains(where: { Extractors.sameMail($0, subject) })
+                ? (Int64(r.int("id")), r.str("title"), r.str("status")) : nil
+        }
+    }
+
+    /// Drop an item, and with it every other open item read from the same
+    /// email — its subject in the inbox and its body once opened are one
+    /// thing to you. Returns how many others went with it.
+    @discardableResult
+    func dropWithMail(id: Int64) -> Int {
+        let row = db.query("SELECT title, source FROM facts WHERE id = ?", [id]).first
+        setFactStatus(id: id, status: "dismissed")
+        guard let r = row else { return 0 }
+        var others = Set<Int64>()
+        for key in Extractors.mailKeys(title: r.str("title"), source: r.str("source")) {
+            for f in factsFromMail(subject: key) where f.id != id && f.status == "open" { others.insert(f.id) }
+        }
+        for o in others { setFactStatus(id: o, status: "dismissed") }
+        return others.count
+    }
+
     func setFactTitle(id: Int64, title: String) {
         let t = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return }

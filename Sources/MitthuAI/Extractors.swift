@@ -213,6 +213,51 @@ enum Extractors {
         return nil
     }
 
+    // MARK: - Which email an item came from
+
+    /// Mail views that list many emails rather than showing one.
+    private static let mailListNames: Set<String> = [
+        "inbox", "search results", "sent", "sent mail", "starred", "drafts", "spam", "trash",
+        "bin", "all mail", "snoozed", "important", "scheduled", "gmail", "outbox", "archive",
+        "junk", "primary", "promotions", "social", "updates", "forums", "chats", "mail"
+    ]
+
+    /// The subject of the one email open in a window, read from its title:
+    /// "Subject - you@gmail.com - Gmail" → "Subject". Nil for a list (inbox,
+    /// search results) or any title that doesn't name an account.
+    static func mailSubject(window title: String) -> String? {
+        let parts = title.components(separatedBy: " - ")
+        guard let at = parts.firstIndex(where: { p in
+            let t = p.trimmingCharacters(in: .whitespaces)
+            return !t.contains(" ") && firstEmail(in: t) != nil
+        }), at > 0 else { return nil }
+        let subject = parts[..<at].joined(separator: " - ").trimmingCharacters(in: .whitespaces)
+        let bare = subject.lowercased()
+            .replacingOccurrences(of: #"\s*\(\d[\d,]*\)$"#, with: "", options: .regularExpression)
+        guard !subject.isEmpty, !mailListNames.contains(bare) else { return nil }
+        return subject
+    }
+
+    /// What ties a Brain item to its email: the subject of the window it was
+    /// read from, or — when it was read off an inbox row — its own title.
+    /// Empty for anything that didn't come from mail.
+    static func mailKeys(title: String, source: String) -> [String] {
+        guard let colon = source.range(of: ": ") else { return [] }
+        let app = String(source[..<colon.lowerBound]), window = String(source[colon.upperBound...])
+        guard sourceClass(app: app, title: window, url: nil) == .mail else { return [] }
+        if let s = mailSubject(window: window) { return [s] }
+        return [title]
+    }
+
+    /// Two subjects (or a subject and an inbox row) naming the same email.
+    /// Short ones must match outright: "Meeting" is a subset of half the inbox.
+    static func sameMail(_ a: String, _ b: String) -> Bool {
+        let x = contentWords(a), y = contentWords(b)
+        guard !x.isEmpty, !y.isEmpty else { return false }
+        if min(x.count, y.count) < 3 { return x == y }
+        return sameThing(a, b, threshold: 0.6)
+    }
+
     static func extractFacts(from text: String, source: String, store: Store,
                              windowTitle: String = "", url: String? = nil) {
         var lines = text.split(separator: "\n").map { stripChatStamps($0.trimmingCharacters(in: .whitespaces)) }
@@ -221,6 +266,23 @@ enum Extractors {
         let titleLine = stripChatStamps(windowTitle.trimmingCharacters(in: .whitespaces))
         if !titleLine.isEmpty { lines.insert(titleLine, at: 0) }
         let mail = mailContext(lines: lines, windowTitle: titleLine)
+
+        // One email, one Brain item. Opening an email you were just reminded
+        // about (or dropped) used to turn its body into fresh "new" items —
+        // "This Sunday we start a live program…" right after you'd seen its
+        // subject. So an open email already tied to an item adds nothing more.
+        let app = source.range(of: ": ").map { String(source[..<$0.lowerBound]) } ?? ""
+        let isMail = sourceClass(app: app, title: titleLine, url: url) == .mail
+        let openSubject = isMail ? mailSubject(window: titleLine) : nil
+        if let subject = openSubject {
+            let known = store.factsFromMail(subject: subject)
+            if let m = known.first(where: { $0.status == "dismissed" }) ?? known.first {
+                logOnce("mail:\(m.id)", m.status == "dismissed"
+                        ? "from an email you dropped (\"\(m.title.prefix(50))\") — nothing added"
+                        : "same email as \"\(m.title.prefix(50))\", already in Brain — nothing added")
+                return
+            }
+        }
 
         // One open mail states its business several times over — as the tab
         // title, as a heading, and again in the body — and the wordings differ
@@ -280,6 +342,16 @@ enum Extractors {
         }
 
         for c in chosen {
+            // An inbox row for an email already in Brain — found inside it, or
+            // dropped — is that same email, whatever its due day reads as.
+            if isMail, openSubject == nil,
+               let m = store.factsFromMail(subject: c.line).first(where: { $0.status == "dismissed" })
+                    ?? store.factsFromMail(subject: c.line).first {
+                logOnce("mail:\(m.id)", m.status == "dismissed"
+                        ? "from an email you dropped (\"\(m.title.prefix(50))\") — \(c.title.prefix(50))"
+                        : "same email as \"\(m.title.prefix(50))\" — \(c.title.prefix(50))")
+                continue
+            }
             // And once more against what is already in Brain, so re-opening the
             // mail tomorrow doesn't add it twice.
             if let existing = store.similarOpenFact(kind: c.kind, title: c.title, dueTs: c.resolved.ts) {
@@ -772,6 +844,19 @@ enum Extractors {
         logLock.lock(); defer { logLock.unlock() }
         _detectionLog.append("[\(stamp)] \(line)")
         if _detectionLog.count > 20 { _detectionLog.removeFirst(_detectionLog.count - 20) }
+    }
+
+    /// The same skip seen on every capture of an open email would flood the
+    /// 20-line log; say it once per item per ten minutes.
+    private static var loggedOnce: [String: Double] = [:]
+    private static func logOnce(_ key: String, _ line: String) {
+        let now = Date().timeIntervalSince1970
+        logLock.lock()
+        let last = loggedOnce[key] ?? 0
+        if now - last >= 600 { loggedOnce[key] = now }
+        if loggedOnce.count > 200 { loggedOnce = loggedOnce.filter { now - $0.value < 600 } }
+        logLock.unlock()
+        if now - last >= 600 { logDecision(line) }
     }
 
     /// Called when a window session ends. `duration` is the cumulative watch

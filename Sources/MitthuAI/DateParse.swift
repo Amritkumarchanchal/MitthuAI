@@ -83,7 +83,13 @@ enum DateParse {
         // newsletters, ads and channel promos that kept turning into tasks
         "promo", "bonus", "claim your", "win offers", "join our channel",
         "registration is free", "for free", "sponsored", "ad:", "trivia",
-        "stories to read", "newsletter", "webinar replay"
+        "stories to read", "newsletter", "webinar replay",
+        // course and signup ads: "Final call: the December batch starts
+        // tomorrow", "This Sunday: become the engineer…", "$250 signup offer"
+        "final call", "live program", "become the", "batch starts", "new batch",
+        "masterclass", "seats left", "spots left", "few seats", "early bird",
+        "enroll now", "trains you", "signup offer", "sign-up offer", "sign up offer",
+        "offer is ending", "offer ending"
     ]
 
     /// "due" as a cause, not a deadline: "Due to Chinese regulations…",
@@ -185,6 +191,10 @@ enum DateParse {
     private static let numericRegex = try! NSRegularExpression(
         pattern: #"\b(\d{1,2})\s*[/.-]\s*(\d{1,2})\s*[/.-]\s*(\d{2,4})\b"#)
 
+    /// What a date said in words looks like once the detector has found it.
+    private static let spokenDateWords = ["tomorrow", "today", "tonight", "monday", "tuesday", "wednesday",
+                                          "thursday", "friday", "saturday", "sunday", "week"]
+
     private static let detector = try? NSDataDetector(
         types: NSTextCheckingResult.CheckingType.date.rawValue)
 
@@ -254,7 +264,19 @@ enum DateParse {
         // to it — "…open for Sep 2026 term, Last date to Apply : Sep 12, 2026"
         // must yield the 12th, not the year digits of the first phrase.
         let after = candidates.filter { $0.range.location >= anchor }
-        let pick = (after.isEmpty ? candidates : after)
+        var pool = after.isEmpty ? candidates : after
+        // With no deadline word, the line only counted because of a spoken
+        // date ("starts tomorrow"), so that is the date it means — not a
+        // number that happens to sit beside a month in a name, like the
+        // "Super 30 December batch" that became 30 Dec.
+        if !assumeAnchored, keywordRange(in: line) == nil {
+            let spoken = candidates.filter { c in
+                let m = ns.substring(with: c.range).lowercased()
+                return spokenDateWords.contains { m.contains($0) }
+            }
+            if !spoken.isEmpty { pool = spoken }
+        }
+        let pick = pool
             .min { abs($0.range.location - anchor) < abs($1.range.location - anchor) }
 
         if let p = pick {

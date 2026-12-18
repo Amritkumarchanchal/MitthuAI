@@ -499,8 +499,12 @@ final class Api {
                 guard let id = body["id"] as? Int else {
                     return ("400 Bad Request", ct, Api.json(["error": "missing id"]), [:])
                 }
-                store.setFactStatus(id: Int64(id), status: action == "complete" ? "done" : "dismissed")
-                return ("200 OK", ct, Api.json(["ok": true]), [:])
+                if action == "complete" {
+                    store.setFactStatus(id: Int64(id), status: "done")
+                    return ("200 OK", ct, Api.json(["ok": true]), [:])
+                }
+                let more = store.dropWithMail(id: Int64(id))
+                return ("200 OK", ct, Api.json(["ok": true, "sameMail": more]), [:])
             case "dismiss_many":
                 // Brain → Remove: the top 10 / 20 / all items shown.
                 let ids = (body["ids"] as? [Any] ?? []).compactMap { ($0 as? Int) ?? ($0 as? Double).map { Int($0) } }

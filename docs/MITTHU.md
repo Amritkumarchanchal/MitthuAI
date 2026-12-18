@@ -248,6 +248,19 @@ every 1–4 h (🔥 Keep reminding) until you pick a button: ✅ Done, ⏰ 1 h,
 🙅 Drop. They respect active hours, pause and away, but not the gap between
 messages. At most one urgent reminder every 20 minutes.
 
+Before it repeats, Mitthu checks what you did. If you opened that email since
+it last came up, the next reminder is "👀 You opened it at 8:04 PM — done,
+keep it, or drop it?" with ✅ Done, 📌 Keep (quiet until the morning of the
+day it's due) and 🙅 Drop.
+
+One email is one Brain item. When an email is already in Brain (or you
+dropped it), opening it adds nothing new from its body, and its inbox row
+doesn't come back as a new item. 🙅 Drop removes every item from that email.
+Course and signup ads ("Final call", "live program", "batch starts", "signup
+offer") are not deadlines. A line with no deadline word that counts only
+because of "tomorrow" or a weekday is due on that day, not on a number that
+sits beside a month in a name ("Super 30 December batch").
+
 ## Casual questions
 
 Now and then a screen read asks one curious question about what you're doing,
@@ -290,6 +303,28 @@ AI writes it fresh from this minute's facts, if the hourly AI budget allows;
 otherwise the built-in wording shows. Either way, while you're on your goal it
 cheers you on instead of telling you to start. The log says which happened
 ("still fits", "written just now (why)", "built-in").
+
+Updates speak only when something is new, so many slots stay quiet. Each
+type remembers the gist of what it last told today (study time to the
+quarter hour, the week to the half hour, which break, what you're on). It
+comes back only when that gist has changed and its wait is over: right now
+30 min, today so far 30, break 30, the usual time of day 60, best stretch 60,
+coming up 90, week 120. There are seven types:
+- 📊 today so far
+- 👀 right now, by name
+- 🕒 usual time of day
+- 📈 week
+- 📅/⏳ coming up
+- 🏆 best stretch on your goal today
+- ☕ break since you were last on it
+
+The AI gets only the facts for that slot, plus everything already told today.
+It must not repeat any of it, and may answer "nothing new", which keeps the
+slot quiet. Only about one update in three may ask a question or push you to
+do something (never while you're on your goal), and your name is used about
+once in four. Before anything is shown, the Mac compares it with what was said
+today. If it's too close, it asks the AI once more or stays quiet. Chats are
+"a chat" in everything the AI sees.
 
 ## Testing
 
