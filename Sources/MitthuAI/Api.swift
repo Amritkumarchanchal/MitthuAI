@@ -469,7 +469,15 @@ final class Api {
 
         case ("GET", "/api/brain"):
             let obj: [String: Any] = [
-                "facts": store.openFacts(),
+                // The link that opens the item itself: one read off a Gmail
+                // list (the inbox, a search you ran) becomes a search for it.
+                "facts": store.openFacts().map { f -> [String: Any] in
+                    var f = f
+                    if let u = f["url"] as? String, u.contains("mail.google.com") {
+                        f["url"] = ReminderScheduler.bestLink(u, title: f["title"] as? String ?? "", store: store)
+                    }
+                    return f
+                },
                 "reminders": store.upcomingReminders(),
                 "important": store.importantToday()
             ]

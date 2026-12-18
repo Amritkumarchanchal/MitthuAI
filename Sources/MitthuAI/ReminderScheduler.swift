@@ -153,10 +153,12 @@ final class ReminderScheduler: NSObject, UNUserNotificationCenterDelegate {
                 ORDER BY LENGTH(title) LIMIT 1
                 """, [String(clean.prefix(45)) + "%"]).first?.str("url") ?? ""
         }
-        if let comps = URL(string: u), comps.host == "mail.google.com" {
-            let frag = comps.fragment ?? ""
-            let lists = ["", "inbox", "starred", "important", "all", "sent", "snoozed", "category/primary", "category/updates", "category/promotions"]
-            if lists.contains(frag.lowercased()) || frag.lowercased().hasPrefix("inbox/p") {
+        if URL(string: u)?.host == "mail.google.com" {
+            // A list — the inbox, a search you ran, a label — opens every
+            // email on it, not this one: search for the item's own words.
+            // A search you ran is the worst of these: it finds a different
+            // email, the one you were looking for when this one showed up.
+            if !gmailMessageLink(u) {
                 let words = chatListClean(title.replacingOccurrences(of: "↗", with: "")).split(whereSeparator: { !$0.isLetter && !$0.isNumber }).prefix(7).joined(separator: " ")
                 if !words.isEmpty, let q = words.addingPercentEncoding(withAllowedCharacters: .alphanumerics) {
                     let base = u.components(separatedBy: "#").first ?? "https://mail.google.com/mail/u/0/"
@@ -165,6 +167,22 @@ final class ReminderScheduler: NSObject, UNUserNotificationCenterDelegate {
             }
         }
         return u
+    }
+
+    /// Whether a Gmail address opens one email ("#inbox/FMfcg…",
+    /// "#search/query/FMfcg…") rather than a list ("#inbox", "#inbox/p2",
+    /// "#search/query", "#label/Work", "#category/promotions").
+    static func gmailMessageLink(_ url: String) -> Bool {
+        guard let c = URL(string: url), c.host == "mail.google.com" else { return false }
+        let parts = (c.fragment ?? "").split(separator: "/").map(String.init)
+        guard let first = parts.first?.lowercased() else { return false }
+        let id: String?
+        switch first {
+        case "search", "label", "category", "advanced-search": id = parts.count >= 3 ? parts.last : nil
+        default: id = parts.count >= 2 ? parts.last : nil
+        }
+        guard let m = id else { return false }
+        return m.range(of: #"^p\d+$"#, options: .regularExpression) == nil && m.count >= 10
     }
 
     static func splitSource(_ source: String) -> (app: String, place: String) {

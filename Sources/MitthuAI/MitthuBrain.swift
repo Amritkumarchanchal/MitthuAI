@@ -2983,7 +2983,7 @@ final class MitthuBrain {
               let f = store.db.query("SELECT title, source, url FROM facts WHERE id = ?", [factId]).first else { return nil }
         let keys = Extractors.mailKeys(title: f.str("title"), source: f.str("source"))
         let link = f.str("url")
-        let messageLink = link.contains("mail.google.com") && (link.split(separator: "#").last?.contains("/") ?? false)
+        let messageLink = ReminderScheduler.gmailMessageLink(link)
         guard !keys.isEmpty || messageLink else { return nil }
         func hit(_ app: String, _ title: String, _ url: String?) -> Bool {
             if messageLink, url == link { return true }
