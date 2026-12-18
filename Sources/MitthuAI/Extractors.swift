@@ -272,7 +272,10 @@ enum Extractors {
         // "This Sunday we start a live program…" right after you'd seen its
         // subject. So an open email already tied to an item adds nothing more.
         let app = source.range(of: ": ").map { String(source[..<$0.lowerBound]) } ?? ""
-        let isMail = sourceClass(app: app, title: titleLine, url: url) == .mail
+        let cls = sourceClass(app: app, title: titleLine, url: url)
+        let isMail = cls == .mail
+        let path = url.flatMap { URL(string: $0)?.path } ?? "-"
+        let frontPage = cls == .web && (path.isEmpty || path == "/" || path.lowercased() == "/index.html")
         let openSubject = isMail ? mailSubject(window: titleLine) : nil
         if let subject = openSubject {
             let known = store.factsFromMail(subject: subject)
@@ -304,6 +307,14 @@ enum Extractors {
                 continue
             }
 
+            // A site's front page talks to everyone: "The questions you missed
+            // tell you what to study tomorrow" is GradStack's tagline, not a
+            // task. There, "tomorrow" alone isn't enough — it needs a
+            // deadline word ("due", "last date").
+            if frontPage, DateParse.keywordRange(in: line) == nil {
+                logDecision("a site's front page, no deadline word — \(line.prefix(60))")
+                continue
+            }
             let kind = has(moneyRegex, line) ? "bill" : "deadline"
             let title = String(cleanTitle(line).prefix(120))
             // Mail and tables split "Last date to apply:" from the date, so a

@@ -93,6 +93,16 @@ Mitthu falls back to its rules and nothing is lost.
   a minute, with its short title, due date and source a click away. Four or
   more at once come as one list. Only pause and talking off hold it back, not
   the gap, daily limit or active hours. Things you add yourself aren't repeated.
+  The first "🔥 Don't lose this one" for an item waits half an hour after it
+  arrives, so one new item is one bubble, not two in a row.
+- **Before the next bubble:** a message waiting its turn is checked first, 2
+  seconds after the one before closes. If you've meanwhile marked its item
+  done, removed it, or answered a bubble about it in the last 10 minutes, it's
+  dropped (the log says "Not shown — why").
+- **A site's front page** talks to everyone: there, "tomorrow" alone doesn't
+  make a task; it needs a deadline word ("due", "last date"). What the AI
+  finds on screen goes through the same email checks as the rules: nothing
+  from an email you dropped, nothing new from one already in Brain.
 - **Meetings:** a reminder 15 minutes before (adjustable, or off). A meeting
   just happens, so there are no follow-ups and no "did you do it?" afterwards.
   It closes in Brain 3 hours after it starts.

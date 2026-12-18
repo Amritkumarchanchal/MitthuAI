@@ -2937,8 +2937,11 @@ final class MitthuBrain {
         let rows = store.db.query("""
             SELECT id, kind, title, due_ts, url, source FROM facts
             WHERE status = 'open' AND kind != 'watched' AND needs_review = 0 AND due_ts > ? AND due_ts < ?
+              AND created_ts < ?
               AND (kind IN ('deadline', 'bill') OR source = 'dashboard'\(hotSQL)) ORDER BY due_ts LIMIT 20
-            """, [ts - 2 * 86400, ts + 3 * 86400])
+            """, [ts - 2 * 86400, ts + 3 * 86400, ts - 30 * 60])
+        // (An item that just arrived was just announced — "📥 New: …" — and
+        // is on your screen; the first "don't lose this one" waits half an hour.)
         guard let r = rows.first(where: { force || (nag[String($0.int("id"))] ?? 0) <= ts }) else { return nil }
         let id = Int64(r.int("id")), key = String(id), n = (nagN[key] ?? 0) + 1
         let due = r.double("due_ts")
@@ -2997,6 +3000,22 @@ final class MitthuBrain {
             ORDER BY ts_start DESC LIMIT 500
             """, [since])
         return rows.first { hit($0.str("app"), $0.str("title"), $0.str("url")) }?.double("ts_start")
+    }
+
+    /// Why a message waiting its turn shouldn't show any more, if so: its
+    /// item was marked done or removed meanwhile, or put off just now.
+    func noLongerNeeded(_ n: MitthuNote) -> String? {
+        guard let store = store, let id = n.factId else { return nil }
+        if let st = store.db.query("SELECT status FROM facts WHERE id = ?", [id]).first?.str("status"), st != "open" {
+            return st == "done" ? "you'd already marked it done" : "you'd already removed it from Brain"
+        }
+        // You answered a bubble about this same item a moment ago (put it
+        // off, kept it, said not mine…): that answer stands.
+        if let c = store.db.query("SELECT title FROM mitthu_log WHERE fact_id = ? AND kind IN ('choice', 'answer') AND ts > ? ORDER BY ts DESC LIMIT 1",
+                                  [id, Date().timeIntervalSince1970 - 600]).first {
+            return "you'd just answered it (\(c.str("title").prefix(40)))"
+        }
+        return nil
     }
 
     /// What you picked on an urgent reminder. Returns what Mitthu says back.
@@ -3110,6 +3129,7 @@ final class MitthuBrain {
         if !["deadline", "bill", "meeting", "task"].contains(kind) { kind = "deadline" }
         guard !title.isEmpty, let due = MitthuBrain.isoTs(it["due"]), DateParse.plausible(due), due > Date().timeIntervalSince1970,
               store.similarOpenFact(kind: kind, title: title, dueTs: due) == nil,
+              store.mailSkipReason(title: title, source: "\(app): \(pageTitle)") == nil,
               let id = store.addFact(kind: kind, title: title, detail: line, dueTs: due, source: "\(app): \(pageTitle)", url: url.isEmpty ? nil : url)
         else { return nil }
         if (it["sure"] as? Bool) == false {
@@ -3669,6 +3689,7 @@ final class MitthuBrain {
                 skipped.append("\(title) — no usable date"); continue
             }
             if let dup = store.similarOpenFact(kind: kind, title: title, dueTs: due) { skipped.append("\(title) — already in Brain as “\(dup.prefix(40))”"); continue }
+            if let why = store.mailSkipReason(title: title, source: "\(sn.app): \(sn.title)") { skipped.append("\(title) — \(why)"); continue }
             guard let id = store.addFact(kind: kind, title: title, detail: sn.line, dueTs: due, source: "\(sn.app): \(sn.title)",
                                          url: sn.url.isEmpty ? nil : sn.url) else { skipped.append("\(title) — had it before"); continue }
             if firstId == nil { firstId = id; firstURL = sn.url.isEmpty ? nil : sn.url; firstApp = sn.app }

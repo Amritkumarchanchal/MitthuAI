@@ -823,7 +823,16 @@ final class Mitthu {
     private func next() {
         guard !queue.isEmpty else { return }
         let n = queue.removeFirst()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in self?.say(n) }
+        // A moment to look at what just happened before the next one: you may
+        // have just marked its item done, dropped it, or put it off.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+            guard let self = self else { return }
+            if let why = self.brain.noLongerNeeded(n) {
+                self.brain.log("held", title: "Not shown — \(why)", said: "", input: n.text, factId: n.factId)
+                self.next(); return
+            }
+            self.say(n)
+        }
     }
 
     private func act(_ action: String, _ note: MitthuNote) {

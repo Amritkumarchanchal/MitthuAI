@@ -840,6 +840,19 @@ final class Store {
         }
     }
 
+    /// Why an item read from this window shouldn't go into Brain, if so: it
+    /// comes from an email already there, or one you dropped. Used for what
+    /// the AI finds too, not just the rules.
+    func mailSkipReason(title: String, source: String) -> String? {
+        for key in Extractors.mailKeys(title: title, source: source) {
+            let known = factsFromMail(subject: key)
+            if let m = known.first(where: { $0.status == "dismissed" }) ?? known.first {
+                return m.status == "dismissed" ? "from an email you dropped" : "same email as “\(m.title.prefix(40))”"
+            }
+        }
+        return nil
+    }
+
     /// Drop an item, and with it every other open item read from the same
     /// email — its subject in the inbox and its body once opened are one
     /// thing to you. Returns how many others went with it.
