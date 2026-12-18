@@ -280,3 +280,40 @@ out on the Mac. Every 30 minutes the AI writes the next half hour's updates
 ahead, each with its show time, in your voice and framed by your goal; when
 none is ready, the built-in wording shows. Quiet outside active hours,
 while paused or away, and within 5 minutes of another message.
+
+Before an update goes out, the Mac checks that it still fits what you're on
+right now (the last 15 minutes, counting the window still open). A line
+written ahead is dropped when you've started on your goal since it was
+written, or left it, or done 10+ more minutes of it, or when the day's numbers,
+your current activity or the item being counted down to have changed. Then the
+AI writes it fresh from this minute's facts, if the hourly AI budget allows;
+otherwise the built-in wording shows. Either way, while you're on your goal it
+cheers you on instead of telling you to start. The log says which happened
+("still fits", "written just now (why)", "built-in").
+
+## Testing
+
+Pet settings → 🗣 Messages → 🧪 Testing (off by default). While it's on:
+
+- Every bubble has 👍 and 👎 in its corner. After a tap, the bubble asks why:
+  ready-made reasons (liked: Helpful, Good words, Right time, Funny; disliked:
+  Wrong, Bad time, Too long, Hard words, Not useful, Repeats), or write your
+  own and press Return. Skip saves just the vote. The message's own buttons
+  keep working.
+- A 🧪 Testing tab appears in the dashboard: everything the pet said (today,
+  3 or 7 days), each with how it was made and "Why it said this" (what the AI
+  was given and what it replied). Rate, re-rate (tap again to take it back),
+  pick a reason or write one here too.
+- Regular updates can come every 5 minutes, and the hourly AI cap rises to 30.
+  Turning Testing off puts 5-minute updates back to 15.
+- 📤 Send to us saves a Markdown report of the new feedback, with the setup
+  it was given under (AI, voice, goal, update gap), to
+  `~/Library/Application Support/MitthuAI/testing/` for the next build
+  session, and marks it sent. Nothing is uploaded. 📋 Copy and ⬇️ Download
+  give the full report.
+- "How it works now" draws the current flow: screen → screen reads → Brain;
+  facts → written ahead → fit check → shown or rewritten → bubble; the other
+  messages; and the testing loop.
+
+Feedback lives in the `mitthu_feedback` table, tied to the log line that said it.
+

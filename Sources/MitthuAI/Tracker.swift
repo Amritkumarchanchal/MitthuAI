@@ -56,6 +56,18 @@ final class Tracker: ObservableObject {
 
     var onWindowChange: (() -> Void)? = nil
 
+    /// The window in front right now. It's only saved as an event when you
+    /// switch away, so anything asking "what are they on now?" reads it here.
+    struct Live { let app: String, title: String, url: String?, start: Double, idle: Bool }
+    private static let liveLock = NSLock()
+    private static var _live: Live?
+    static var live: Live? { liveLock.lock(); defer { liveLock.unlock() }; return _live }
+    private func publishLive() {
+        let l = Live(app: lastAppName, title: lastWindowTitle, url: lastURL,
+                     start: lastEventStart.timeIntervalSince1970, idle: lastIsIdle || lastAppName == "Paused")
+        Tracker.liveLock.lock(); Tracker._live = l; Tracker.liveLock.unlock()
+    }
+
     init(store: Store) {
         self.store = store
     }
@@ -106,6 +118,7 @@ final class Tracker: ObservableObject {
                 lastEventStart = Date()
                 currentAppName = "Paused"; currentWindowTitle = ""; isIdle = true
             }
+            publishLive()
             return
         }
 
@@ -153,6 +166,7 @@ final class Tracker: ObservableObject {
             }
             onWindowChange?()
         }
+        publishLive()
     }
 
     /// Called from the capture queue with the freshest browser URL, so it hops

@@ -11,12 +11,78 @@ import Metal
 
 private let mint = Color(red: 0.49, green: 1, blue: 0.79)
 
+// MARK: - Testing: 👍/👎 and why
+
+/// Where a message's feedback is at: no vote yet, voted (pick a reason or
+/// write one), or saved.
+struct FeedbackState { var vote = 0; var reason = ""; var saved = false; var id: Int64 = 0 }
+final class FeedbackModel: ObservableObject { @Published var text = "" }
+
+/// The two thumbs in a bubble's header (Testing on).
+private struct Thumbs: View {
+    let fb: FeedbackState
+    let tap: (String) -> Void
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach([(1, "👍", "up"), (-1, "👎", "down")], id: \.0) { t in
+                Button(action: { tap("fb:" + t.2) }) {
+                    Text(t.1).font(.system(size: 12.5)).padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(Capsule().fill(fb.vote == t.0 ? mint.opacity(0.35) : Color.white.opacity(0.1)))
+                        .opacity(fb.vote == 0 || fb.vote == t.0 ? 1 : 0.45)
+                }.accessibilityLabel(t.0 > 0 ? "Like" : "Dislike")
+            }
+        }
+    }
+}
+
+/// After a vote: ready-made reasons, or write your own.
+private struct FeedbackRow: View {
+    let fb: FeedbackState
+    @ObservedObject var model: FeedbackModel
+    let tap: (String) -> Void
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Rectangle().fill(Color.white.opacity(0.14)).frame(height: 1)
+            if fb.saved {
+                Text("✓ Saved for testing" + (fb.reason.isEmpty ? "" : " · \(fb.reason)") + " — thanks!")
+                    .font(.system(size: 11.5, weight: .semibold, design: .rounded)).foregroundColor(mint)
+            } else {
+                Text(fb.vote > 0 ? "What did you like?" : "What was wrong?")
+                    .font(.system(size: 11, weight: .bold, design: .rounded)).foregroundColor(.white.opacity(0.7))
+                let reasons = fb.vote > 0 ? MitthuBrain.likeReasons : MitthuBrain.dislikeReasons
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(Array(stride(from: 0, to: reasons.count, by: 3)), id: \.self) { i in
+                        HStack(spacing: 6) {
+                            ForEach(Array(reasons[i..<min(i + 3, reasons.count)]), id: \.self) { r in
+                                Button(action: { tap("fb:why:" + r) }) {
+                                    Text(r).fixedSize().padding(.horizontal, 9).padding(.vertical, 5)
+                                        .background(Capsule().fill(mint.opacity(0.18)))
+                                }.foregroundColor(mint)
+                            }
+                        }
+                    }
+                }.font(.system(size: 11.5, weight: .semibold, design: .rounded)).fixedSize()
+                HStack(spacing: 6) {
+                    TextField("Or write it, then Return", text: $model.text, onCommit: { tap("fb:write") })
+                        .textFieldStyle(.plain).font(.system(size: 12.5, design: .rounded))
+                        .padding(.horizontal, 9).padding(.vertical, 6)
+                        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.white.opacity(0.13)))
+                    Button("Skip") { tap("fb:skip") }.font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .foregroundColor(.white.opacity(0.7))
+                }
+            }
+        }
+    }
+}
+
 // MARK: - The message bubble
 
 private struct Bubble: View {
     let note: MitthuNote
     let petName: String
     let snooze: Int
+    var fb: FeedbackState? = nil
+    var fbModel = FeedbackModel()
     let tap: (String) -> Void
     private var hasSource: Bool { openLabel.hasPrefix("Open ") }
     /// Where a click goes, said plainly: the site or app it was seen in.
@@ -34,6 +100,7 @@ private struct Bubble: View {
                 Image(systemName: note.effect == "xp" || note.effect == "quest" ? "sparkles" : "bubble.left.fill").foregroundColor(mint)
                 Text(note.label).tracking(1.1)
                 Spacer()
+                if let f = fb { Thumbs(fb: f, tap: tap) }
                 Button(action: { tap("close") }) { Image(systemName: "xmark.circle.fill").font(.system(size: 16)) }
                     .accessibilityLabel("Dismiss").foregroundColor(.secondary)
             }.font(.system(size: 10, weight: .bold, design: .rounded))
@@ -68,6 +135,7 @@ private struct Bubble: View {
                 Button("Mute") { tap("mute") }
             }.font(.system(size: 11, weight: .semibold, design: .rounded)).fixedSize()
             }
+            if let f = fb, f.vote != 0 { FeedbackRow(fb: f, model: fbModel, tap: tap) }
         }.buttonStyle(.plain).foregroundColor(.white)
             .frame(width: 290).padding(.leading, 30).padding(.trailing, 18).padding(.vertical, 15)
             .overlay(
@@ -85,6 +153,8 @@ final class AnswerModel: ObservableObject { @Published var text = "" }
 private struct QuestionBubble: View {
     let note: MitthuNote
     @ObservedObject var model: AnswerModel
+    var fb: FeedbackState? = nil
+    var fbModel = FeedbackModel()
     let tap: (String) -> Void
     private var isCheck: Bool { (note.question ?? "").hasPrefix("confirm:") }
     private var isFollow: Bool { (note.question ?? "").hasPrefix("follow:") }
@@ -120,6 +190,7 @@ private struct QuestionBubble: View {
                 if note.factId != nil {
                     Button(action: { tap("brain") }) { Text("Brain ›") }.foregroundColor(.white.opacity(0.7))
                 }
+                if let f = fb { Thumbs(fb: f, tap: tap) }
                 Button(action: { tap("later") }) { Image(systemName: "xmark.circle.fill").font(.system(size: 16)) }
                     .accessibilityLabel("Later").foregroundColor(.secondary)
             }.font(.system(size: 10, weight: .bold, design: .rounded))
@@ -189,6 +260,7 @@ private struct QuestionBubble: View {
                     Button("Other ›") { tap("brain") }.foregroundColor(.white.opacity(0.7))
                 }.font(.system(size: 11, weight: .medium, design: .rounded)).fixedSize()
             }
+            if let f = fb, f.vote != 0 { FeedbackRow(fb: f, model: fbModel, tap: tap) }
         }.buttonStyle(.plain).foregroundColor(.white)
             .frame(width: 300).padding(.leading, 30).padding(.trailing, 18).padding(.vertical, 15)
     }
@@ -546,6 +618,10 @@ final class Mitthu {
     private var thinking = false
     private var queue: [MitthuNote] = []
     private var current: MitthuNote?
+    // Testing: the feedback on the bubble that's up, kept across rebuilds.
+    private var fb = FeedbackState()
+    private let fbModel = FeedbackModel()
+    private var answerModel: AnswerModel?
 
     func start(store: Store) {
         brain.attach(store)
@@ -669,15 +745,8 @@ final class Mitthu {
         let react = (c.motion || c.reactionMotion) && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         petView?.setTalking(true, cheer: react && note.effect == "quest")
         if react, let e = note.effect { petView?.reflect(xpTier: 0, effect: e, motion: true) }
-        let window: NSPanel
-        if note.question != nil {
-            let model = AnswerModel()
-            let view = QuestionBubble(note: note, model: model) { [weak self] action in self?.answerAction(action, note, model) }
-            window = floatingPanel(glassPanel(view, surface: c.surface), typing: true)
-        } else {
-            let view = Bubble(note: note, petName: c.petName, snooze: c.snooze) { [weak self] action in self?.act(action, note) }
-            window = floatingPanel(glassPanel(view, surface: c.surface))
-        }
+        fb = FeedbackState(); fbModel.text = ""; answerModel = nil
+        let window = makePanel(note)
         panel = window
         alignPanel()
         let fade = c.motion && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
@@ -685,10 +754,70 @@ final class Mitthu {
         window.orderFrontRegardless()
         animal?.orderFrontRegardless()
         if fade { NSAnimationContext.runAnimationGroup { $0.duration = 0.28; window.animator().alphaValue = 1 } }
+        closeAfter(lifetime(note))
+    }
+
+    private func lifetime(_ note: MitthuNote) -> Double {
+        let c = brain.settings
+        return Double(note.question != nil ? 300 : !note.choices.isEmpty ? 120 : note.urgent ? max(c.seconds, 30) : c.seconds)
+    }
+
+    private func closeAfter(_ secs: Double) {
         closing?.invalidate()
-        closing = Timer.scheduledTimer(withTimeInterval: Double(note.question != nil ? 300 : !note.choices.isEmpty ? 120 : note.urgent ? max(c.seconds, 30) : c.seconds), repeats: false) { [weak self] _ in
+        closing = Timer.scheduledTimer(withTimeInterval: secs, repeats: false) { [weak self] _ in
             self?.hidePanel(); self?.next()
         }
+    }
+
+    /// The bubble for a message, with 👍/👎 while Testing is on. A typing
+    /// panel when there's a box to type in.
+    private func makePanel(_ note: MitthuNote) -> NSPanel {
+        let c = brain.settings
+        let f: FeedbackState? = c.testing && note.id != "thinking" ? fb : nil
+        if note.question != nil {
+            let model = answerModel ?? AnswerModel(); answerModel = model
+            let view = QuestionBubble(note: note, model: model, fb: f, fbModel: fbModel) { [weak self] action in self?.answerAction(action, note, model) }
+            return floatingPanel(glassPanel(view, surface: c.surface), typing: true)
+        }
+        let view = Bubble(note: note, petName: c.petName, snooze: c.snooze, fb: f, fbModel: fbModel) { [weak self] action in self?.act(action, note) }
+        return floatingPanel(glassPanel(view, surface: c.surface), typing: (f?.vote ?? 0) != 0)
+    }
+
+    /// 👍/👎, a reason, or your own words: saved, and the bubble is redrawn
+    /// in place (its size changes) — the message itself stays up.
+    private func feedback(_ action: String, _ note: MitthuNote) -> Bool {
+        guard action.hasPrefix("fb:") else { return false }
+        let rest = String(action.dropFirst(3))
+        switch rest {
+        case "up", "down":
+            let v = rest == "up" ? 1 : -1
+            fb.id = brain.vote(said: note.text, label: note.label, noteId: note.id, vote: v)
+            fb.vote = v; fb.reason = ""; fb.saved = false
+        case "write":
+            let t = fbModel.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !t.isEmpty else { return true }
+            brain.feedbackEdit(fb.id, comment: t); fb.reason = "your words"; fb.saved = true
+        case "skip": fb.saved = true
+        default:
+            guard rest.hasPrefix("why:") else { return true }
+            let r = String(rest.dropFirst(4))
+            brain.feedbackEdit(fb.id, reason: r); fb.reason = r; fb.saved = true
+        }
+        rebuild(note)
+        return true
+    }
+
+    private func rebuild(_ note: MitthuNote) {
+        guard let old = panel, current != nil else { return }
+        let w = makePanel(note)
+        old.orderOut(nil); old.contentView = nil
+        panel = w
+        alignPanel()
+        w.orderFrontRegardless()
+        animal?.orderFrontRegardless()
+        if fb.vote != 0 && !fb.saved { w.makeKey() }
+        // Time to pick or write; once saved, the message's own time again.
+        closeAfter(fb.saved ? max(6, lifetime(note) / 2) : 120)
     }
 
     private func next() {
@@ -698,6 +827,7 @@ final class Mitthu {
     }
 
     private func act(_ action: String, _ note: MitthuNote) {
+        if feedback(action, note) { return }
         hidePanel()
         switch action {
         case "open":
@@ -737,6 +867,7 @@ final class Mitthu {
 
     private func answerAction(_ action: String, _ note: MitthuNote, _ model: AnswerModel) {
         guard let qid = note.question else { return }
+        if feedback(action, note) { return }
         if qid.hasPrefix("round:") { roundAction(action, note); return }
         switch action {
         case "send":

@@ -92,7 +92,8 @@ struct MitthuSettings: Codable, Equatable {
     var chatsPerDay = 3
     var daySession = true           // Claude / Antigravity: one conversation per day for the reads
     var pulse = true                // a short message every few minutes: today so far, usual now, the week, what's coming
-    var pulseEvery = 15             // minutes
+    var pulseEvery = 15             // minutes (5 only while testing)
+    var testing = false             // Testing: 👍/👎 on every message, a Testing tab, 5-min updates, no hourly AI cap
     var aiContext = ""              // about you, in your words — every AI request gets it
     var aiWrites = true             // the AI writes Mitthu's questions ahead of time; stored, shown when due
     var askVideos = true            // "was this video study, work or fun?" — one click, for videos it isn't sure of
@@ -221,7 +222,7 @@ struct MitthuSettings: Codable, Equatable {
         s.nagEvery = [60, 120, 180, 240].contains(s.nagEvery) ? s.nagEvery : 120
         s.chatsPerDay = max(1, min(8, s.chatsPerDay))
         if !["light", "hinglish", "english"].contains(s.voice) { s.voice = "light" }
-        s.pulseEvery = [10, 15, 20, 30, 60].contains(s.pulseEvery) ? s.pulseEvery : 15
+        s.pulseEvery = ([10, 15, 20, 30, 60] + (s.testing ? [5] : [])).contains(s.pulseEvery) ? s.pulseEvery : 15
         s.aiContext = String(s.aiContext.prefix(800))
         s.followUpDays = max(1, min(14, s.followUpDays)); s.followUpsPerDay = max(1, min(8, s.followUpsPerDay))
         s.questions = s.questions.map { q in
@@ -354,6 +355,13 @@ final class MitthuBrain {
               status TEXT DEFAULT 'active')
             """)
         store.db.run("DELETE FROM mitthu_log WHERE ts < ?", [Date().timeIntervalSince1970 - 90 * 86400])
+        // Testing: what you thought of each message (👍/👎, a reason, your words).
+        store.db.run("""
+            CREATE TABLE IF NOT EXISTS mitthu_feedback (
+              id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL NOT NULL, log_id INTEGER, note_id TEXT, label TEXT,
+              said TEXT, vote INTEGER NOT NULL, reason TEXT DEFAULT '', comment TEXT DEFAULT '', setup TEXT,
+              status TEXT DEFAULT 'new')
+            """)
         settings = MitthuSettings.load(store.setting("mitthu_settings"))
         // Saved state over the defaults: a field added in a newer version
         // must not make the whole saved state unreadable (and reset it).
@@ -755,6 +763,122 @@ final class MitthuBrain {
             VALUES (?,?,?,?,?,?,?,?,?,?,?)
             """, [Date().timeIntervalSince1970, kind, String(named(title).prefix(200)), named(said), provider,
                   String(input.prefix(8000)), String(output.prefix(8000)), dec, error, ms, factId])
+    }
+
+    // MARK: Testing — feedback on what Mitthu says
+
+    static let likeReasons = ["Helpful", "Good words", "Right time", "Funny"]
+    static let dislikeReasons = ["Wrong", "Bad time", "Too long", "Hard words", "Not useful", "Repeats"]
+
+    /// The setup a message was said under, saved with the feedback so the
+    /// next build can tell what to change.
+    private func setupNow() -> String {
+        let c = settings
+        let d: [String: Any] = ["ai": AIStory.providerName, "voice": c.voice, "goal": goal, "pulseEvery": c.pulseEvery,
+                                "readsPerHour": c.readsPerHour, "smart": c.smart, "petName": c.petName]
+        return (try? JSONSerialization.data(withJSONObject: d, options: [.sortedKeys])).flatMap { String(data: $0, encoding: .utf8) } ?? ""
+    }
+
+    /// 👍 (+1) or 👎 (−1) on a message the pet showed. It's tied to the log
+    /// row that said it (same words, last 15 min), so "why" is right there.
+    @discardableResult
+    func vote(said: String, label: String, noteId: String, vote: Int, logId: Int64? = nil) -> Int64 {
+        guard let store = store else { return 0 }
+        let lid = logId ?? store.db.query("SELECT id FROM mitthu_log WHERE said = ? AND ts > ? ORDER BY ts DESC LIMIT 1",
+                                          [said, Date().timeIntervalSince1970 - 900]).first.map { Int64($0.int("id")) }
+        // One vote per message: a second tap changes it.
+        if let l = lid, let old = store.db.query("SELECT id, vote FROM mitthu_feedback WHERE log_id = ?", [l]).first {
+            // A changed vote drops the old reason: "Too long" isn't a reason to like it.
+            let v = vote < 0 ? -1 : 1
+            store.db.run("UPDATE mitthu_feedback SET vote = ?, ts = ?, reason = CASE WHEN vote = ? THEN reason ELSE '' END, status = 'new' WHERE id = ?",
+                         [v, Date().timeIntervalSince1970, v, old.int("id")])
+            return Int64(old.int("id"))
+        }
+        return store.db.run("INSERT INTO mitthu_feedback (ts, log_id, note_id, label, said, vote, setup) VALUES (?,?,?,?,?,?,?)",
+                            [Date().timeIntervalSince1970, lid, noteId, label, said, vote < 0 ? -1 : 1, setupNow()])
+    }
+
+    func feedbackEdit(_ id: Int64, reason: String? = nil, comment: String? = nil, vote: Int? = nil) {
+        guard let store = store else { return }
+        if let r = reason { store.db.run("UPDATE mitthu_feedback SET reason = ? WHERE id = ?", [String(r.prefix(200)), id]) }
+        if let c = comment { store.db.run("UPDATE mitthu_feedback SET comment = ? WHERE id = ?", [String(c.prefix(1000)), id]) }
+        if let v = vote { store.db.run("UPDATE mitthu_feedback SET vote = ? WHERE id = ?", [v < 0 ? -1 : 1, id]) }
+    }
+
+    func feedbackDelete(_ id: Int64) { store?.db.run("DELETE FROM mitthu_feedback WHERE id = ?", [id]) }
+
+    /// Everything the pet said in the last `days`, each with its feedback
+    /// (if any) and why it said it — the Testing tab's list.
+    func testingRows(days: Int) -> [[String: Any]] {
+        guard let store = store else { return [] }
+        let since = Calendar.current.startOfDay(for: Date()).timeIntervalSince1970 - Double(max(0, days - 1)) * 86400
+        let fb = store.db.query("SELECT * FROM mitthu_feedback WHERE ts >= ? ORDER BY ts DESC", [since - 900])
+        var byLog: [Int: [String: Any]] = [:]
+        var loose: [[String: Any]] = []
+        for f in fb { if f.int("log_id") > 0 { byLog[f.int("log_id")] = f } else { loose.append(f) } }
+        var out: [[String: Any]] = store.db.query("""
+            SELECT id, ts, kind, title, said, provider, input, output, error, ms FROM mitthu_log
+            WHERE said != '' AND ts >= ? ORDER BY ts DESC LIMIT 400
+            """, [since]).map { r in
+            var r = r
+            if let f = byLog[r.int("id")] { r["fb"] = f }
+            return r
+        }
+        for f in loose { out.append(["id": 0, "ts": f.double("ts"), "kind": f.str("note_id"), "title": f.str("label"), "said": f.str("said"), "fb": f]) }
+        return out.sorted { $0.double("ts") > $1.double("ts") }
+    }
+
+    /// The feedback as a Markdown report: what to fix in the next build.
+    func testingReport(onlyNew: Bool) -> (text: String, count: Int) {
+        guard let store = store else { return ("", 0) }
+        let rows = store.db.query("""
+            SELECT f.*, l.kind AS lkind, l.title AS ltitle, l.input AS linput, l.output AS loutput, l.provider AS lprov
+            FROM mitthu_feedback f LEFT JOIN mitthu_log l ON l.id = f.log_id
+            \(onlyNew ? "WHERE f.status = 'new'" : "") ORDER BY f.ts
+            """)
+        let df = DateFormatter(); df.dateFormat = "EEE d MMM, h:mm a"
+        let up = rows.filter { $0.int("vote") > 0 }.count
+        var md = "# \(settings.petName) testing feedback\n\nMade \(df.string(from: Date())) · \(rows.count) item\(rows.count == 1 ? "" : "s") · 👍 \(up) · 👎 \(rows.count - up)\n"
+        var kinds: [String: (Int, Int)] = [:]
+        for r in rows { let k = r.str("lkind").isEmpty ? r.str("note_id") : r.str("lkind"); var v = kinds[k] ?? (0, 0); if r.int("vote") > 0 { v.0 += 1 } else { v.1 += 1 }; kinds[k] = v }
+        if !kinds.isEmpty {
+            md += "\n## By message type\n\n| Type | 👍 | 👎 |\n|---|---|---|\n" + kinds.sorted { $0.key < $1.key }.map { "| \($0.key) | \($0.value.0) | \($0.value.1) |" }.joined(separator: "\n") + "\n"
+        }
+        for r in rows {
+            md += "\n## \(r.int("vote") > 0 ? "👍" : "👎") \(df.string(from: Date(timeIntervalSince1970: r.double("ts")))) · \(r.str("lkind").isEmpty ? r.str("note_id") : r.str("lkind"))\n\n"
+            md += "> \(r.str("said").replacingOccurrences(of: "\n", with: " "))\n\n"
+            if !r.str("reason").isEmpty { md += "- Reason: \(r.str("reason"))\n" }
+            if !r.str("comment").isEmpty { md += "- Their words: \(r.str("comment"))\n" }
+            if !r.str("ltitle").isEmpty { md += "- How it was made: \(r.str("ltitle"))\(r.str("lprov").isEmpty ? "" : " · " + r.str("lprov"))\n" }
+            if !r.str("setup").isEmpty { md += "- Setup: `\(r.str("setup"))`\n" }
+            if !r.str("linput").isEmpty { md += "\n<details><summary>What it was given</summary>\n\n```\n\(r.str("linput").prefix(3000))\n```\n</details>\n" }
+        }
+        return (md, rows.count)
+    }
+
+    /// "Send to us": the report is saved where the next build session reads
+    /// it (and nothing leaves this Mac). The items in it are marked sent.
+    func sendTesting() -> (path: String, count: Int) {
+        let r = testingReport(onlyNew: true)
+        guard r.count > 0 else { return ("", 0) }
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("MitthuAI/testing", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd-HHmm"
+        let url = dir.appendingPathComponent("feedback-\(f.string(from: Date())).md")
+        try? r.text.write(to: url, atomically: true, encoding: .utf8)
+        store?.db.run("UPDATE mitthu_feedback SET status = 'sent' WHERE status = 'new'")
+        return (url.path, r.count)
+    }
+
+    func testingStats() -> [String: Any] {
+        guard let store = store else { return [:] }
+        let r = store.db.query("SELECT SUM(vote > 0) AS up, SUM(vote < 0) AS down, SUM(status = 'new') AS fresh FROM mitthu_feedback").first ?? [:]
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("MitthuAI/testing")
+        let sent = ((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []).filter { $0.hasSuffix(".md") }.sorted().reversed()
+        return ["up": r.int("up"), "down": r.int("down"), "fresh": r.int("fresh"), "folder": dir.path, "sent": Array(sent.prefix(10)),
+                "likeReasons": MitthuBrain.likeReasons, "dislikeReasons": MitthuBrain.dislikeReasons,
+                "testing": settings.testing, "petName": settings.petName, "pulseEvery": settings.pulseEvery, "budget": budget, "aiCallsHour": aiCallsLastHour]
     }
 
     func logRows(kind: String?, limit: Int) -> [[String: Any]] {
@@ -2017,7 +2141,7 @@ final class MitthuBrain {
     /// while under the hourly budget. What you ask yourself always goes.
     var hasBudget: Bool { lock.lock(); defer { lock.unlock() }; return callsInHour() < budget }
     /// The hourly cap, never below what the screen reads need (+2 for the rest).
-    var budget: Int { max(settings.aiPerHour, settings.hourlyNotes ? settings.readsPerHour + 2 : 0) }
+    var budget: Int { max(settings.testing ? 30 : 0, settings.aiPerHour, settings.hourlyNotes ? settings.readsPerHour + 2 : 0) }
 
     // MARK: Hourly notes — the AI reads each hour of your screen
 
@@ -2234,7 +2358,75 @@ final class MitthuBrain {
             cache[key] = k
             out[k, default: 0] += max(0, e.double("s"))
         }
+        // The window in front now isn't saved yet: count it too.
+        if let l = Tracker.live, !l.idle, !["", "Idle", "Paused", "loginwindow"].contains(l.app) {
+            let s = min(b, Date().timeIntervalSince1970) - max(a, l.start)
+            if s > 0 { out[cache[l.app + "|" + l.title] ?? Story.classify(app: l.app, title: l.title, url: l.url, store: store), default: 0] += s }
+        }
         return out
+    }
+
+    /// What they're on right now: the last 15 minutes, the open window included.
+    struct NowOn { var kind = "", what = "", secs = 0.0, goalSecs = 0.0, onGoal = false }
+    func nowOn(_ ts: Double) -> NowOn {
+        guard let store = store else { return NowOn() }
+        var n = NowOn()
+        let a = ts - 900, focus = focusKinds
+        var rows: [String: (label: String, kind: String, secs: Double)] = [:]
+        func add(_ app: String, _ title: String, _ url: String?, _ s: Double) {
+            guard s > 0 else { return }
+            let key = app + "|" + title
+            if rows[key] == nil {
+                rows[key] = (Story.label(app: app, title: title, url: url, store: store),
+                             Story.classify(app: app, title: title, url: url, store: store), 0)
+            }
+            rows[key]?.secs += s
+        }
+        for e in store.db.query("""
+            SELECT app, title, MAX(url) AS url, SUM(MIN(ts_end, ?) - MAX(ts_start, ?)) AS s FROM events
+            WHERE ts_end > ? AND ts_start < ? AND is_idle = 0 AND app NOT IN ('Idle','Paused','loginwindow') GROUP BY app, title
+            """, [ts, a, a, ts]) { add(e.str("app"), e.str("title"), e.str("url").isEmpty ? nil : e.str("url"), e.double("s")) }
+        if let l = Tracker.live, !l.idle, !["", "Idle", "Paused", "loginwindow"].contains(l.app) {
+            add(l.app, l.title, l.url, min(ts, Date().timeIntervalSince1970) - max(a, l.start))
+        }
+        var kinds: [String: Double] = [:]
+        for r in rows.values { kinds[r.kind, default: 0] += r.secs }
+        n.goalSecs = kinds.filter { focus.contains($0.key) }.values.reduce(0, +)
+        n.onGoal = n.goalSecs >= 420                    // about half of the last 15 minutes
+        let pick = n.onGoal ? kinds.filter { focus.contains($0.key) } : kinds.filter { $0.key != "other" }
+        if let k = pick.max(by: { $0.value < $1.value }), k.value >= 240 { n.kind = k.key; n.secs = k.value }
+        n.what = rows.values.filter { $0.kind == n.kind }.max { $0.secs < $1.secs }?.label ?? ""
+        return n
+    }
+
+    private func nowLine(_ n: NowOn) -> String {
+        guard !n.kind.isEmpty else { return "Right now (last 15 min): nothing much, or away." }
+        return "Right now (last 15 min): \(kindName(n.kind)) \(Story.dur(n.secs))" + (n.what.isEmpty ? "" : " — “\(n.what)”") +
+            ". On the goal right now: \(n.onGoal ? "yes" : "no")."
+    }
+
+    /// A line written ahead was right when it was written. Before it goes out,
+    /// check (on the Mac, no AI) that it still fits: they may have started on
+    /// the goal since (no "study now?" then), the numbers may have moved, or
+    /// the item it counts down to may be gone. Returns why it no longer fits.
+    func pulseStale(kind: String, written: Double, factsThen: String, factsNow: [String: String], now ts: Double, on: NowOn) -> String? {
+        let then = nowOn(written), focus = focusKinds
+        if then.onGoal != on.onGoal { return on.onGoal ? "they're on \(goal) now" : "they've left \(goal) since" }
+        let day0 = Calendar.current.startOfDay(for: Date(timeIntervalSince1970: ts)).timeIntervalSince1970
+        let early = kindSecs(day0, written), late = kindSecs(day0, ts)
+        let gThen = early.filter { focus.contains($0.key) }.values.reduce(0, +)
+        let gNow = late.filter { focus.contains($0.key) }.values.reduce(0, +)
+        if gNow - gThen >= 600 { return "\(Story.dur(gNow - gThen)) more \(goal) since it was written" }
+        switch kind {
+        case "habit": if then.kind != on.kind { return "they're on something else now" }
+        case "glimpse":
+            if late.values.reduce(0, +) - early.values.reduce(0, +) >= 1200 { return "today's numbers moved on" }
+        case "countdown":
+            let q: (String) -> String = { s in s.components(separatedBy: "“").dropFirst().first?.components(separatedBy: "”").first ?? "" }
+            if factsNow["countdown"] == nil || q(factsNow["countdown"] ?? "") != q(factsThen) { return "what's coming up changed" }
+        default: break
+        }
+        return nil
     }
 
     private func kindName(_ id: String) -> String {
@@ -2313,15 +2505,57 @@ final class MitthuBrain {
 
     private static let pulseLabels = ["glimpse": "TODAY SO FAR", "habit": "USUALLY NOW", "week": "THIS WEEK", "countdown": "COMING UP"]
 
-    /// The built-in wording, when there's no AI line ready.
-    private func pulseDefault(_ kind: String, _ facts: [String: String]) -> String {
+    /// The built-in wording, when there's no AI line ready. It knows what
+    /// they're on now: no push to start when they're already on the goal.
+    private func pulseDefault(_ kind: String, _ facts: [String: String], _ on: NowOn) -> String {
         let f = facts[kind] ?? ""
+        let cheer = on.onGoal ? " You're on \(on.what.isEmpty ? goal : "“\(on.what)”") now — nice, keep going 💪" : ""
         switch kind {
-        case "glimpse": return "📊 " + f
+        case "glimpse": return "📊 " + f + cheer
         case "habit": return "🕒 " + f
-        case "week": return "📈 " + f
+        case "week": return "📈 " + f + cheer
         default: return (f.hasPrefix("Meeting") ? "📅 " : "⏳ ") + f
         }
+    }
+
+    /// How the updates are written, ahead or just now.
+    private func pulseSystem(many: Bool) -> String {
+        """
+        You are \(settings.petName), a small parrot on the user's Mac; \(callThem). Every \(settings.pulseEvery) minutes you show one short update. \
+        \(many ? "Write one for each numbered slot, of the type given" : "Write the one update asked for, of the type given"): glimpse = how today is going so far; \
+        habit = what they usually do at this time against what they're doing now; week = this week against last week by the same point; \
+        countdown = the meeting or deadline coming up. \
+        Their goal: \(goal) — frame each update around it (study: exam prep; work: deliverables). \
+        Look at what they're on right now first. If they're on the goal right now, never tell them to start or "study now" — cheer them on, \
+        name what they're on if it helps. Nudge gently only when they're away from it. \
+        Use only the facts given, rounded ("about 2 hours"); never invent. \
+        \(many ? "It may show up to half an hour later, so say \"so far\", not exact minutes ago. " : "")\
+        Max 22 words\(many ? " each" : ""), one emoji, different from what you already said.
+        \(voiceRule())
+        Reply with JSON only: \(many ? "{\"lines\": [{\"n\": slot number, \"text\": \"…\"}]}" : "{\"text\": \"…\"}").
+        """
+    }
+
+    private func saidToday(_ now: Date) -> [String] {
+        store?.db.query("SELECT said FROM mitthu_log WHERE kind = 'pulse' AND ts >= ? ORDER BY ts DESC LIMIT 6",
+                        [Calendar.current.startOfDay(for: now).timeIntervalSince1970]).map { "- " + $0.str("said").prefix(120) } ?? []
+    }
+
+    private func factLines(_ facts: [String: String]) -> String {
+        facts.map { "- \($0.key): \($0.value)" }.sorted().joined(separator: "\n")
+    }
+
+    /// Asks the AI for this update now, from this minute's facts.
+    private func pulseNow(_ kind: String, _ facts: [String: String], _ on: NowOn, old: String?, why: String?, now: Date) -> (text: String?, provider: String, raw: String, error: String?, ms: Int, input: String) {
+        let said = saidToday(now)
+        let user = "Facts (worked out from their screen time, this minute):\n" + factLines(facts) +
+            "\n\n" + nowLine(on) +
+            (old.map { "\n\nYou'd written this earlier, but it's out of date (\(why ?? "things changed")) — don't reuse it: \($0)" } ?? "") +
+            (said.isEmpty ? "" : "\n\nAlready said today (don't repeat):\n" + said.joined(separator: "\n")) +
+            "\n\nWrite the \(kind) update."
+        let r = askModel(system: pulseSystem(many: false), user: user, maxTokens: 160)
+        let t = (r.answer?["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (t.flatMap { $0.count >= 8 ? String($0.prefix(200)) : nil }, r.provider, r.raw, r.error, r.ms, user)
     }
 
     func pulseDue(now: Date = Date(), force: Bool = false) -> MitthuNote? {
@@ -2332,25 +2566,39 @@ final class MitthuBrain {
             && settings.weekdays.contains(wd) && inWindow(settings.start, settings.end, now)
             && ts - state.pulseAt >= Double(settings.pulseEvery) * 60 - 30 && ts - state.last >= 5 * 60
         let n = state.pulseN
+        let canAsk = settings.smart && usesAI(settings.smartProvider) && callsInHour() < budget
         lock.unlock()
         guard force || (ok && MitthuBrain.idleSeconds() < 300), let store = store else { return nil }
         let facts = pulseFacts(now: now)
         guard let kind = pulseKind(n, at: now, facts: facts) else { return nil }
+        let on = nowOn(ts)
         // A line the AI wrote for this slot (±half a slot), if there is one.
         let half = Double(settings.pulseEvery) * 30
-        let ai = store.db.query("SELECT key, text FROM mitthu_lines WHERE key LIKE 'pulse:%' AND show_ts BETWEEN ? AND ? AND created_ts > ? ORDER BY ABS(show_ts - ?) LIMIT 1",
+        let ai = store.db.query("SELECT key, text, created_ts, facts FROM mitthu_lines WHERE key LIKE 'pulse:%' AND show_ts BETWEEN ? AND ? AND created_ts > ? ORDER BY ABS(show_ts - ?) LIMIT 1",
                                 [ts - half, ts + half, ts - 2 * 3600, ts]).first
-        let text = ai?.str("text") ?? pulseDefault(kind, facts)
         if let k = ai?.str("key") { store.db.run("DELETE FROM mitthu_lines WHERE key = ?", [k]) }
+        // Check it still fits right now; if not, write it fresh (or say it plainly).
+        let why = ai.flatMap { pulseStale(kind: kind, written: $0.double("created_ts"), factsThen: $0.str("facts"), factsNow: facts, now: ts, on: on) }
+        var text = "", how = "", extra: (provider: String, raw: String, error: String?, ms: Int)? = nil
+        var input = (facts[kind] ?? "") + "\n" + nowLine(on)
+        if let a = ai, why == nil {
+            text = a.str("text"); how = "written ahead, still fits"
+        } else if canAsk {
+            let r = pulseNow(kind, facts, on, old: ai?.str("text"), why: why, now: now)
+            extra = (r.provider, r.raw, r.error, r.ms); input = r.input
+            if let t = r.text { text = t; how = "written just now" + (why.map { " (\($0))" } ?? "") }
+        }
+        if text.isEmpty { text = pulseDefault(kind, facts, on); how = "built-in" + (why.map { " (\($0))" } ?? "") }
         lock.lock(); state.pulseAt = ts; state.pulseN += 1; lock.unlock(); persist()
-        log("pulse", title: "Update (\(kind)) — \(ai == nil ? "built-in" : "written ahead")", said: named(text), input: facts[kind] ?? "")
+        log("pulse", title: "Update (\(kind)) — \(how)", said: named(text), provider: extra?.provider ?? "",
+            input: input, output: extra?.raw ?? "", error: extra?.error, ms: extra?.ms ?? 0)
         return MitthuNote(id: "pulse", label: MitthuBrain.pulseLabels[kind] ?? "UPDATE", text: text, effect: nil)
     }
 
     func pulsePrepDue(now: Date = Date()) -> Bool {
         lock.lock(); defer { lock.unlock() }
         return settings.visible && settings.pulse && settings.smart && usesAI(settings.smartProvider)
-            && callsInHour() < budget && now.timeIntervalSince1970 - state.pulsePrepAt >= 30 * 60
+            && callsInHour() < budget && now.timeIntervalSince1970 - state.pulsePrepAt >= Double(min(30, 4 * settings.pulseEvery)) * 60
     }
 
     /// Every half hour: the AI writes the next half hour's updates ahead,
@@ -2371,22 +2619,12 @@ final class MitthuBrain {
         }
         guard !slots.isEmpty else { return 0 }
         let tf = DateFormatter(); tf.dateFormat = "h:mm a"
-        let said = store.db.query("SELECT said FROM mitthu_log WHERE kind = 'pulse' AND ts >= ? ORDER BY ts DESC LIMIT 6",
-                                  [Calendar.current.startOfDay(for: now).timeIntervalSince1970]).map { "- " + $0.str("said").prefix(120) }
-        let user = "Facts (worked out from their screen time, as of now):\n" + facts.map { "- \($0.key): \($0.value)" }.sorted().joined(separator: "\n") +
-            "\n\nWhat they're doing now: " + snapshot(now: now).recentTop +
+        let said = saidToday(now)
+        let user = "Facts (worked out from their screen time, as of now):\n" + factLines(facts) +
+            "\n\n" + nowLine(nowOn(ts)) +
             (said.isEmpty ? "" : "\n\nAlready said today (don't repeat):\n" + said.joined(separator: "\n")) +
             "\n\nWrite these updates:\n" + slots.enumerated().map { "[\($0.offset + 1)] \(tf.string(from: Date(timeIntervalSince1970: $0.element.at))) · \($0.element.kind)" }.joined(separator: "\n")
-        let system = """
-            You are \(settings.petName), a small parrot on the user's Mac; \(callThem). Every \(settings.pulseEvery) minutes you show one short update. \
-            Write one for each numbered slot, of the type given: glimpse = how today is going so far; habit = what they usually do at this time against what they're doing now; \
-            week = this week against last week by the same point; countdown = the meeting or deadline coming up. \
-            Their goal: \(goal) — frame each update around it (study: exam prep; work: deliverables). \
-            Use only the facts given, rounded ("about 2 hours"); never invent. It may show up to half an hour later, so say "so far", not exact minutes ago. \
-            Max 22 words each, one emoji, each different from the others and from what you already said. Add a small nudge only when it helps.
-            \(voiceRule())
-            Reply with JSON only: {"lines": [{"n": slot number, "text": "…"}]}.
-            """
+        let system = pulseSystem(many: true)
         let r = askModel(system: system, user: user, maxTokens: 500)
         var saved = 0
         for l in r.answer?["lines"] as? [[String: Any]] ?? [] {

@@ -119,6 +119,47 @@ final class Api {
             let rows = MitthuBrain.shared.logRows(kind: req.query["kind"], limit: Int(req.query["limit"] ?? "") ?? 150)
             return ("200 OK", ct, Api.json(["rows": rows, "provider": MitthuBrain.shared.providerName]), [:])
 
+        case ("GET", "/api/mitthu/testing"):
+            // Testing: everything the pet said, with 👍/👎 and why it said it.
+            let days = max(1, min(30, Int(req.query["days"] ?? "") ?? 1))
+            return ("200 OK", ct, Api.json(["stats": MitthuBrain.shared.testingStats(), "rows": MitthuBrain.shared.testingRows(days: days)]), [:])
+
+        case ("POST", "/api/mitthu/testing"):
+            let body = parseBody(req), b = MitthuBrain.shared
+            let id = (body["id"] as? Int).map(Int64.init) ?? (body["id"] as? Double).map { Int64($0) } ?? 0
+            switch body["action"] as? String ?? "" {
+            case "enable":
+                var s = b.settings
+                s.testing = body["on"] as? Bool ?? s.testing
+                if let e = body["pulseEvery"] as? Int { s.pulseEvery = e }
+                b.save(s)
+                return ("200 OK", ct, Api.json(["ok": true, "stats": b.testingStats()]), [:])
+            case "vote":
+                let logId = (body["logId"] as? Int).map(Int64.init)
+                let row = logId.flatMap { store.db.query("SELECT kind, title, said FROM mitthu_log WHERE id = ?", [$0]).first }
+                let fid = b.vote(said: row?.str("said") ?? "", label: row?.str("kind") ?? "", noteId: row?.str("kind") ?? "",
+                                 vote: (body["vote"] as? Int) ?? 1, logId: logId)
+                return ("200 OK", ct, Api.json(["ok": true, "id": fid]), [:])
+            case "edit":
+                b.feedbackEdit(id, reason: body["reason"] as? String, comment: body["comment"] as? String, vote: body["vote"] as? Int)
+            case "delete":
+                b.feedbackDelete(id)
+            case "report":
+                let r = b.testingReport(onlyNew: (body["onlyNew"] as? Bool) ?? false)
+                return ("200 OK", ct, Api.json(["ok": true, "text": r.text, "count": r.count]), [:])
+            case "send":
+                let r = b.sendTesting()
+                return ("200 OK", ct, Api.json(["ok": r.count > 0, "path": r.path, "count": r.count,
+                                                "error": r.count > 0 ? "" : "No new feedback to send."]), [:])
+            case "reveal":
+                let dir = b.testingStats()["folder"] as? String ?? ""
+                try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+                DispatchQueue.main.async { NSWorkspace.shared.open(URL(fileURLWithPath: dir)) }
+            default:
+                return ("400 Bad Request", ct, Api.json(["error": "unknown action"]), [:])
+            }
+            return ("200 OK", ct, Api.json(["ok": true]), [:])
+
         case ("GET", "/api/mitthu/insights"):
             let days = Int(req.query["days"] ?? "") ?? 30
             let today = MitthuBrain.shared.todayView()

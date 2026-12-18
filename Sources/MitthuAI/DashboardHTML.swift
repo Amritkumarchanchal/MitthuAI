@@ -315,6 +315,42 @@ enum DashboardHTML {
   a.tlink:hover { color: var(--accent); }
   @media (max-width: 760px) { .cols2 { grid-template-columns: 1fr; } .rule-form { grid-template-columns: 1fr 1fr; } .mini3 { grid-template-columns: 1fr; } .wk-grid { grid-template-columns: repeat(2, 1fr); } }
   @media (max-width: 640px) { .bar-row .name { width: 110px; } .cal-cell { min-height: 52px; padding: 4px 5px; } }
+  /* Testing */
+  .ts-cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 12px 0; }
+  .ts-cards .card { padding: 12px 14px; }
+  .ts-actions { flex-wrap: wrap; gap: 8px; margin: 4px 0 6px; }
+  .ts-actions label { display: flex; align-items: center; gap: 6px; color: var(--dim); font-size: 13px; margin-right: 6px; }
+  .ts-on { display: flex; align-items: center; gap: 6px; font-weight: 600; cursor: pointer; }
+  .ts-on input { width: auto; }
+  .ts-row { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; margin-bottom: 8px; background: var(--panel2); }
+  .ts-row.down { border-left: 3px solid var(--danger); }
+  .ts-row.up { border-left: 3px solid var(--accent2); }
+  .ts-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .ts-kind { font-size: 12px; font-weight: 600; background: var(--panel); border: 1px solid var(--line); border-radius: 999px; padding: 1px 9px; }
+  .ts-said { margin: 6px 0 3px; font-weight: 600; }
+  .ts-th { background: var(--panel); border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; cursor: pointer; font-size: 14px; opacity: .65; }
+  .ts-th:hover { opacity: 1; }
+  .ts-th.on { opacity: 1; border-color: var(--accent); background: rgba(124,108,255,.22); }
+  .ts-why { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; }
+  .ts-chip { background: var(--panel); border: 1px solid var(--line); color: var(--text); border-radius: 999px; padding: 3px 11px; font: inherit; font-size: 12.5px; cursor: pointer; }
+  .ts-chip.on { background: rgba(79,209,165,.2); border-color: var(--accent2); }
+  input[type=text].ts-note { flex: 1 1 220px; width: auto; padding: 6px 10px; font-size: 13px; }
+  .ts-x { background: none; border: none; color: var(--dim); cursor: pointer; font-size: 13px; }
+  .ts-det summary { cursor: pointer; color: var(--dim); font-size: 12px; margin-top: 6px; }
+  .ts-filters { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .fl-lane { margin-bottom: 18px; }
+  .fl-title { font-size: 12px; color: var(--dim); text-transform: uppercase; letter-spacing: .6px; margin-bottom: 8px; }
+  .fl-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .fl-row > i { color: var(--dim); font-style: normal; font-size: 16px; }
+  .fl-box { background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; padding: 8px 11px; flex: 0 1 165px; min-width: 120px; }
+  .fl-box b { display: block; font-size: 13px; margin-bottom: 2px; }
+  .fl-box span { display: block; color: var(--dim); font-size: 12px; line-height: 1.35; }
+  .fl-box.ai { border-color: rgba(124,108,255,.65); }
+  .fl-box.check { border-color: rgba(255,180,84,.7); }
+  .fl-box.ok { border-color: rgba(79,209,165,.7); }
+  .fl-split { display: flex; flex-direction: column; gap: 6px; }
+  .fl-legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--dim); margin-bottom: 14px; }
+  .fl-legend i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; border: 2px solid; vertical-align: -2px; margin-right: 5px; }
 </style>
 </head>
 <body>
@@ -329,6 +365,7 @@ enum DashboardHTML {
     <button id="tab-history" onclick="show('history')">History</button>
     <button id="tab-rules" onclick="show('rules')">Rules</button>
     <button id="tab-settings" onclick="show('settings')">Settings</button>
+    <button id="tab-testing" class="hidden" onclick="show('testing')">🧪 Testing</button>
   </nav>
   <div id="statusdot"><div class="dot" id="dot"></div><span id="statustext">tracking</span></div>
 </header>
@@ -612,6 +649,8 @@ enum DashboardHTML {
   </div>
 </div>
 
+<div id="view-testing" class="hidden"><div id="ts-root"><p class="hint">Loading…</p></div></div>
+
 <div id="view-settings" class="hidden">
   <div class="set-sub"><button id="set-sub-general" onclick="setPane('general')">General</button><button id="set-sub-pet" onclick="setPane('pet')">🦜 Pet</button><button id="set-sub-insights" onclick="setPane('insights')">✨ Insights</button><button id="set-sub-asked" onclick="setPane('asked')">💬 Asked</button></div>
   <div class="section">
@@ -814,7 +853,7 @@ let CATEGORIES = ['Study','Entertainment','Work','Other'];
 
 function show(tab) {
   if (tab === 'mitthu' || tab === 'pet') { localStorage.setItem('setPane', 'pet'); tab = 'settings'; }
-  ['today','story','trends','search','brain','history','rules','settings'].forEach(t => {
+  ['today','story','trends','search','brain','history','rules','settings','testing'].forEach(t => {
     document.getElementById('view-' + t).classList.toggle('hidden', t !== tab);
     document.getElementById('tab-' + t).classList.toggle('active', t === tab);
   });
@@ -824,6 +863,7 @@ function show(tab) {
   if (tab === 'brain') loadBrain();
   if (tab === 'history') loadHistory();
   if (tab === 'rules') loadRules();
+  if (tab === 'testing') loadTesting();
   if (tab === 'settings') loadSettings();
   if (tab === 'settings') { loadPet(); setPane(localStorage.getItem('setPane') || 'general'); }
 }
@@ -1009,7 +1049,8 @@ function ptRender() {
 
     card('🗣 Messages',
       '<div class="pt-grid">' + tile('talk', '💡 Speaks up', 'Tips about your day') +
-        tile('pulse', '⏱ Regular updates', 'Today, usual time, week, coming up · AI writes ahead', opt('pulseEvery', [[10,'every 10 min'],[15,'every 15 min'],[20,'every 20 min'],[30,'every 30 min'],[60,'every 1 h']]) + btn('pulse', 'Try')) + tile('handlesReminders', '⏰ Says reminders', 'Instead of banners') + '</div>' +
+        tile('pulse', '⏱ Regular updates', 'Today, usual time, week, coming up · AI writes ahead', opt('pulseEvery', (d.testing ? [[5,'every 5 min 🧪']] : []).concat([[10,'every 10 min'],[15,'every 15 min'],[20,'every 20 min'],[30,'every 30 min'],[60,'every 1 h']])) + btn('pulse', 'Try')) + tile('handlesReminders', '⏰ Says reminders', 'Instead of banners') +
+        tile('testing', '🧪 Testing', '👍/👎 on every message · <a href="#testing" onclick="show(\'testing\');return false">Testing tab</a> · 5-min updates') + '</div>' +
       '<details class="rm-how"><summary>Messages (' + d.messages.length + ')</summary><p class="hint">' + D.tokens.split(' ').map(t => '<code>{' + t + '}</code>').join(' ') + '</p>' + msgs + '</details>' +
       '<details class="rm-how"><summary>When it may speak</summary><div class="pt-days">' + days + '</div>' +
         '<div class="ai-grid">' + ptIn('start', 'From', d, 'time') + ptIn('end', 'Until', d, 'time') + ptIn('gap', 'Gap (min)', d, 'number', 'min="5" max="360"') +
@@ -1087,6 +1128,13 @@ function ptChange(e) {
   if (['size','smartEvery','scanEvery','questionsPerDay','followUpDays','followUpsPerDay','askCategoryMinutes','meetingLead','aiPerHour','readsPerHour','nagEvery','chatsPerDay','pulseEvery'].includes(t.dataset.k)) v = parseInt(v, 10);
   obj[t.dataset.k] = v;
   ptSync();
+  if (t.dataset.k === 'testing') {
+    // Testing changes what's on offer (5-min updates, the Testing tab): save, then redraw.
+    if (!v && ptDraft.pulseEvery === 5) ptDraft.pulseEvery = 15;
+    clearTimeout(ptTimer);
+    api('/api/mitthu', {method:'POST', body: JSON.stringify({action:'save', settings: ptDraft})}).then(() => { loadPet(); testingNav(); }).catch(() => {});
+    return;
+  }
   ptSave(t.type === 'checkbox' || t.tagName === 'SELECT');
 }
 document.addEventListener('change', ptChange);
@@ -2462,14 +2510,153 @@ async function purge() {
   loadSettings();
 }
 
+// ===== Testing: what the pet said, 👍/👎, why, and the report =====
+let tsDays = 1, tsFilter = 'all', tsData = null;
+const TS_KIND = {pulse:'⏱ Update', reminder:'⏰ Reminder', review:'⏰ Reminder', held:'🤫 Held back', nag:'🔥 Keep reminding', smart:'🧠 Tip', said:'💬 Message',
+  insight:'💡 Noticed', notes:'📝 Screen read', question:'❓ Question', round:'🌙 Evening round', recap:'🏆 Recap', new:'🆕 New in Brain', ask:'🔍 Ask',
+  chat:'💬 Casual question', choice:'👆 Choice', answer:'💬 Reply', meeting:'📅 Meeting', follow:'✅ Follow-up', video:'🎬 Video question'};
+async function testingNav() {
+  try { const d = await api('/api/mitthu/testing?days=1'); document.getElementById('tab-testing').classList.toggle('hidden', !d.stats.testing); return d; }
+  catch (e) { return null; }
+}
+async function loadTesting() {
+  const root = document.getElementById('ts-root');
+  try { tsData = await api('/api/mitthu/testing?days=' + tsDays); } catch (e) { root.innerHTML = '<p class="hint">Could not load.</p>'; return; }
+  tsRender();
+}
+function tsRow(r, s) {
+  const f = r.fb, v = f ? f.vote : 0;
+  const reasons = v > 0 ? s.likeReasons : v < 0 ? s.dislikeReasons : [];
+  const day = tsDays > 1 ? new Date(r.ts * 1000).toLocaleDateString([], {weekday:'short', day:'numeric', month:'short'}) + ' · ' : '';
+  return '<div class="ts-row' + (v < 0 ? ' down' : v > 0 ? ' up' : '') + '" data-log="' + (r.id || 0) + '" data-fb="' + (f ? f.id : 0) + '" data-vote="' + v + '">' +
+    '<div class="ts-top"><span class="hint">' + day + fmtTime(r.ts) + '</span><span class="ts-kind">' + mtEsc(TS_KIND[r.kind] || r.kind) + '</span>' +
+      '<span style="flex:1"></span><button class="ts-th' + (v > 0 ? ' on' : '') + '" data-ts="vote" data-v="1" title="Like">👍</button>' +
+      '<button class="ts-th' + (v < 0 ? ' on' : '') + '" data-ts="vote" data-v="-1" title="Dislike">👎</button></div>' +
+    '<div class="ts-said">' + mtEsc(r.said) + '</div>' +
+    (r.title ? '<div class="hint">How: ' + mtEsc(r.title) + (r.provider ? ' · ' + mtEsc(r.provider) : '') + (r.ms ? ' · ' + (r.ms / 1000).toFixed(1) + ' s' : '') + '</div>' : '') +
+    (v ? '<div class="ts-why">' + reasons.map(x => '<button class="ts-chip' + (f.reason === x ? ' on' : '') + '" data-ts="why" data-r="' + mtEsc(x) + '">' + mtEsc(x) + '</button>').join('') +
+      '<input type="text" class="ts-note" data-ts="note" maxlength="1000" placeholder="Or write what to change, then Enter" value="' + mtEsc(f.comment) + '">' +
+      (f.status === 'sent' ? '<span class="hint">sent ✓</span>' : '') + '<button class="ts-x" data-ts="del" title="Remove this feedback">✕</button></div>' : '') +
+    ((r.input || r.output || r.error) ? '<details class="ts-det"><summary>Why it said this</summary>' +
+      (r.error ? '<p class="hint">Error: ' + mtEsc(r.error) + '</p>' : '') +
+      (r.input ? '<div class="k" style="margin-top:6px">What it was given</div><pre class="pt-pre">' + mtEsc(r.input) + '</pre>' : '') +
+      (r.output ? '<div class="k" style="margin-top:6px">What the AI replied</div><pre class="pt-pre">' + mtEsc(r.output) + '</pre>' : '') + '</details>' : '') +
+    '</div>';
+}
+const TS_FLOW =
+  '<div class="fl-legend"><span><i style="border-color:rgba(124,108,255,.8)"></i>uses the AI</span><span><i style="border-color:rgba(255,180,84,.85)"></i>checked on this Mac (free)</span><span><i style="border-color:rgba(79,209,165,.85)"></i>goes out as it is</span></div>' +
+  '<div class="fl-lane"><div class="fl-title">1 · What it learns from your screen</div><div class="fl-row">' +
+    '<div class="fl-box"><b>🖥 Your screen</b><span>app, window title, the open window, text you read</span></div><i>→</i>' +
+    '<div class="fl-box"><b>🗄 Saved on this Mac</b><span>activity and captured text, nothing uploaded</span></div><i>→</i>' +
+    '<div class="fl-box ai"><b>📝 Screen reads</b><span>the AI reads 1–12× an hour, one thread a day</span></div><i>→</i>' +
+    '<div class="fl-box"><b>🧠 Brain + notes</b><span>deadlines, bills, notes; context, week and month files</span></div></div></div>' +
+  '<div class="fl-lane"><div class="fl-title">2 · How a regular update reaches you</div><div class="fl-row">' +
+    '<div class="fl-box"><b>📊 Facts</b><span>today so far, usual at this hour, this week vs last, what’s coming</span></div><i>→</i>' +
+    '<div class="fl-box ai"><b>✍️ Written ahead</b><span>the AI writes the next few, each with a show time</span></div><i>→</i>' +
+    '<div class="fl-box check"><b>🔍 Fit check</b><span>your last 15 min, open window too: is it still right?</span></div><i>→</i>' +
+    '<div class="fl-split"><div class="fl-box ok"><b>✓ Still fits</b><span>shown as written</span></div>' +
+      '<div class="fl-box ai"><b>✗ Out of date</b><span>the AI writes it fresh now, else built-in words</span></div></div><i>→</i>' +
+    '<div class="fl-box"><b>🦜 Pet bubble</b><span>on your goal: cheers you on · away: a gentle nudge</span></div></div>' +
+    '<p class="hint" style="margin-top:8px">Quiet outside active hours, while you’re away or it’s paused, and within 5 min of another message. AI use stays under the hourly cap.</p></div>' +
+  '<div class="fl-lane"><div class="fl-title">3 · Other messages</div><div class="fl-row">' +
+    '<div class="fl-box ai"><b>⏰ Reminders</b><span>the AI can reword them or hold back noise</span></div>' +
+    '<div class="fl-box check"><b>🔥 Keep reminding</b><span>urgent items come back until you act</span></div>' +
+    '<div class="fl-box ai"><b>❓ Questions</b><span>casual ones, follow-ups, videos</span></div>' +
+    '<div class="fl-box ai"><b>💡 Noticed</b><span>from the screen reads</span></div><i>→</i>' +
+    '<div class="fl-box"><b>🦜 Pet bubble</b><span>one at a time, the rest wait</span></div></div></div>' +
+  '<div class="fl-lane"><div class="fl-title">4 · The testing loop</div><div class="fl-row">' +
+    '<div class="fl-box"><b>👍 / 👎</b><span>on every bubble</span></div><i>→</i>' +
+    '<div class="fl-box"><b>💬 Why</b><span>pick a reason or write your own</span></div><i>→</i>' +
+    '<div class="fl-box"><b>🧪 This tab</b><span>each one with why it was said</span></div><i>→</i>' +
+    '<div class="fl-box"><b>📤 Send to us</b><span>a report saved for the next build</span></div><i>→</i>' +
+    '<div class="fl-box ok"><b>🛠 Next build</b><span>fixes from your feedback</span></div></div></div>';
+function tsRender() {
+  const d = tsData, s = d.stats, name = mtEsc(s.petName || 'Mitthu');
+  let rows = d.rows;
+  if (tsFilter === 'rated') rows = rows.filter(r => r.fb);
+  if (tsFilter === 'down') rows = rows.filter(r => r.fb && r.fb.vote < 0);
+  if (tsFilter === 'none') rows = rows.filter(r => !r.fb);
+  const every = (s.testing ? [5] : []).concat([10, 15, 20, 30, 60]);
+  const chip = (k, t) => '<button class="ts-chip' + (tsFilter === k ? ' on' : '') + '" data-ts="filter" data-f="' + k + '">' + t + '</button>';
+  const dayChip = (n, t) => '<button class="ts-chip' + (tsDays === n ? ' on' : '') + '" data-ts="days" data-d="' + n + '">' + t + '</button>';
+  document.getElementById('ts-root').innerHTML =
+    '<div class="section"><div class="sechead"><h2>🧪 Testing</h2><label class="ts-on"><input type="checkbox" data-ts="enable"' + (s.testing ? ' checked' : '') + '> Testing on</label></div>' +
+      '<p class="hint">While Testing is on, every message from ' + name + ' has 👍 and 👎. Pick a reason or write your own, here or in the bubble. Updates can come every 5 min, and the hourly AI cap goes up to ' + s.budget + ' (' + s.aiCallsHour + ' used this hour).</p>' +
+      '<div class="ts-cards"><div class="card"><div class="k">👍 Liked</div><div class="v">' + s.up + '</div></div>' +
+        '<div class="card"><div class="k">👎 Disliked</div><div class="v">' + s.down + '</div></div>' +
+        '<div class="card"><div class="k">📤 Not sent yet</div><div class="v">' + s.fresh + '</div></div></div>' +
+      '<div class="row ts-actions"><label>Updates every <select data-ts="every">' + every.map(m => '<option value="' + m + '"' + (s.pulseEvery === m ? ' selected' : '') + '>' + (m === 60 ? '1 h' : m + ' min') + (m === 5 ? ' 🧪' : '') + '</option>').join('') + '</select></label>' +
+        '<button class="btn" data-ts="send">📤 Send to us</button><button class="btn ghost" data-ts="copy">📋 Copy report</button>' +
+        '<button class="btn ghost" data-ts="download">⬇️ Download .md</button><button class="btn ghost" data-ts="folder">📂 Folder</button></div>' +
+      '<p class="hint" id="ts-msg">“Send to us” saves a report of the new feedback on this Mac, for the next build. Nothing is uploaded.</p>' +
+      (s.sent && s.sent.length ? '<details class="rm-how"><summary>Sent reports (' + s.sent.length + ')</summary><p class="hint">' + s.sent.map(mtEsc).join('<br>') + '</p></details>' : '') +
+    '</div>' +
+    '<div class="section"><div class="sechead"><h2>What ' + name + ' said</h2><div class="ts-filters">' +
+      chip('all', 'All') + chip('none', 'Not rated') + chip('rated', 'Rated') + chip('down', '👎 only') + '<span class="hint">·</span>' +
+      dayChip(1, 'Today') + dayChip(3, '3 days') + dayChip(7, '7 days') + '</div></div>' +
+      (rows.map(r => tsRow(r, s)).join('') || '<p class="hint">' + (d.rows.length ? 'Nothing matches this filter.' : 'Nothing said yet in this time.') + '</p>') +
+    '</div>' +
+    '<div class="section"><h2>How it works now</h2>' + TS_FLOW + '</div>';
+}
+async function tsPost(body) { return api('/api/mitthu/testing', {method:'POST', body: JSON.stringify(body)}); }
+document.addEventListener('click', async e => {
+  const b = e.target.closest && e.target.closest('#ts-root [data-ts]'); if (!b || b.tagName === 'INPUT' || b.tagName === 'SELECT') return;
+  const row = b.closest('.ts-row'), fid = row ? +row.dataset.fb : 0, msg = document.getElementById('ts-msg');
+  const act = b.dataset.ts;
+  try {
+    if (act === 'filter') { tsFilter = b.dataset.f; tsRender(); return; }
+    if (act === 'days') { tsDays = +b.dataset.d; loadTesting(); return; }
+    if (act === 'vote') {
+      const v = +b.dataset.v;
+      if (fid && +row.dataset.vote === v) await tsPost({action:'delete', id: fid});          // tap again: take it back
+      else if (fid) await tsPost({action:'edit', id: fid, vote: v, reason: ''});
+      else await tsPost({action:'vote', logId: +row.dataset.log, vote: v});
+      return loadTesting();
+    }
+    if (act === 'why') { const on = b.classList.contains('on'); await tsPost({action:'edit', id: fid, reason: on ? '' : b.dataset.r}); return loadTesting(); }
+    if (act === 'del') { await tsPost({action:'delete', id: fid}); return loadTesting(); }
+    if (act === 'send') {
+      const r = await tsPost({action:'send'});
+      msg.textContent = r.ok ? '✓ Sent ' + r.count + ' item' + (r.count === 1 ? '' : 's') + ' — saved as ' + r.path : (r.error || 'Nothing to send.');
+      const keep = msg.textContent; await loadTesting(); document.getElementById('ts-msg').textContent = keep; return;
+    }
+    if (act === 'copy' || act === 'download') {
+      const r = await tsPost({action:'report', onlyNew: false});
+      if (!r.count) { msg.textContent = 'No feedback yet — rate a message first.'; return; }
+      if (act === 'copy') { await navigator.clipboard.writeText(r.text); msg.textContent = '✓ Copied the report (' + r.count + ' items).'; }
+      else {
+        const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([r.text], {type: 'text/markdown'}));
+        a.download = 'mitthu-testing-' + todayStr() + '.md'; a.click(); URL.revokeObjectURL(a.href);
+        msg.textContent = '✓ Downloaded (' + r.count + ' items).';
+      }
+      return;
+    }
+    if (act === 'folder') { await tsPost({action:'reveal'}); return; }
+  } catch (err) { if (msg) msg.textContent = 'Error: ' + err.message; }
+});
+document.addEventListener('change', async e => {
+  const t = e.target; if (!t.closest || !t.closest('#ts-root') || !t.dataset.ts) return;
+  if (t.dataset.ts === 'enable' || t.dataset.ts === 'every') {
+    const body = {action:'enable'};
+    if (t.dataset.ts === 'enable') { body.on = t.checked; if (!t.checked && tsData.stats.pulseEvery === 5) body.pulseEvery = 15; }
+    else body.pulseEvery = parseInt(t.value, 10);
+    await tsPost(body); if (ptDraft) loadPet(); await testingNav(); return loadTesting();
+  }
+  if (t.dataset.ts === 'note') {
+    const row = t.closest('.ts-row'); await tsPost({action:'edit', id: +row.dataset.fb, comment: t.value});
+    document.getElementById('ts-msg').textContent = '✓ Saved your words.';
+  }
+});
+document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.classList && e.target.classList.contains('ts-note')) e.target.blur(); });
 function updateDot(paused) {
   document.getElementById('dot').className = 'dot' + (paused ? ' paused' : '');
   document.getElementById('statustext').textContent = paused ? 'paused' : 'tracking';
 }
 
 // A reminder click opens "/#brain" — land on that tab.
-if (['story','brain','history','search','trends','rules','mitthu','pet','settings'].includes(location.hash.slice(1))) show(location.hash.slice(1));
+if (['story','brain','history','search','trends','rules','mitthu','pet','settings','testing'].includes(location.hash.slice(1))) show(location.hash.slice(1));
 else loadToday();
+testingNav();
 api('/api/rules').then(r => { if (r.categories && r.categories.length) CATEGORIES = r.categories; }).catch(()=>{});
 api('/api/status').then(s => {
   updateDot(s.paused);
