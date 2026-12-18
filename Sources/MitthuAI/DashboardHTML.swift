@@ -999,7 +999,7 @@ function ptRender() {
       '<details class="rm-how"><summary>What ' + name + ' knows (' + (D.memory || []).length + ')</summary>' + (memory || '<p class="hint">Nothing yet.</p>') + '</details>') +
 
     card('🎨 Look',
-      '<div class="ai-grid">' + ptIn('petName', 'Its name', d, 'text', 'maxlength="24"') + ptIn('name', 'Calls you', d, 'text', 'maxlength="24"') + ptSel('voice', 'Talks in', {hinglish: '🇮🇳 Hinglish — simple', english: 'English — simple'}) + ptSel('pet', 'Pet', pets) +
+      '<div class="ai-grid">' + ptIn('petName', 'Its name', d, 'text', 'maxlength="24"') + ptIn('name', 'Calls you', d, 'text', 'maxlength="24"') + ptSel('voice', 'Talks in', {light: 'Simple English, a little Hinglish', english: 'Simple English', hinglish: '🇮🇳 Hinglish'}) + ptSel('pet', 'Pet', pets) +
         ptSel('position', 'Corner', {'bottom-right':'Bottom right','bottom-left':'Bottom left','top-right':'Top right','top-left':'Top left'}) +
         ptSel('size', 'Size', {1:'Small',2:'Medium',3:'Large'}) + ptSel('surface', 'Bubble', {glass:'Liquid Glass',frost:'Frosted',solid:'Solid'}) +
         ptSel('clickStyle', 'Card text', {terminal:'Typing', instant:'Instant'}) + ptSel('clickSpeed', 'Speed', {fast:'Fast', normal:'Normal', slow:'Slow'}) +

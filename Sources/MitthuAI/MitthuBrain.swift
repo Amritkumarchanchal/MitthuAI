@@ -51,7 +51,7 @@ struct MitthuSettings: Codable, Equatable {
     var clickSpeed = "normal"       // fast, normal, slow
     // What matters most to you: auto (worked out from your time), study, work or both.
     var priority = "auto"
-    var voice = "hinglish"          // how Mitthu talks: "hinglish" or "english" — simple, everyday
+    var voice = "light"             // how Mitthu talks: "light" (simple English, a Hindi word now and then), "english", "hinglish"
     var askedPriority = false
     // Talking
     var talk = true                 // Mitthu says things beside the pet
@@ -218,7 +218,7 @@ struct MitthuSettings: Codable, Equatable {
         s.readsPerHour = [1, 2, 3, 4, 6, 10, 12].contains(s.readsPerHour) ? s.readsPerHour : 1
         s.nagEvery = [60, 120, 180, 240].contains(s.nagEvery) ? s.nagEvery : 120
         s.chatsPerDay = max(1, min(8, s.chatsPerDay))
-        if !["hinglish", "english"].contains(s.voice) { s.voice = "hinglish" }
+        if !["light", "hinglish", "english"].contains(s.voice) { s.voice = "light" }
         s.aiContext = String(s.aiContext.prefix(800))
         s.followUpDays = max(1, min(14, s.followUpDays)); s.followUpsPerDay = max(1, min(8, s.followUpsPerDay))
         s.questions = s.questions.map { q in
@@ -868,8 +868,13 @@ final class MitthuBrain {
             "No metaphors, no poetic or fancy words, no lecture. Short, friendly sentences. " +
             (past ? "This is about a day that's over: talk about it in the past, and don't bring up what time it is now. One emoji that fits what happened (a win 🎉, a slow day 🌱, too much scrolling 📱)."
                   : "One emoji that fits the moment and the time of day (morning start 🌿 or ☀️, a break ☕, evening 🌆, night 🌙, a win 🎉, urgent 🔥). It's \(MitthuBrain.partOfDay(d)) now.")
+        let easy = "Use only easy, common words — no hard or fancy English (not “cannibalizing”, “fragmenting”, “momentum”, “outlasting”). "
         if settings.voice == "english" {
-            return "How to talk: simple everyday English, like a friend texting — e.g. “I see you’re enjoying music this morning, nice! Let’s start one small study block 🌿”. " + common
+            return "How to talk: plain, simple English, like a friend texting — e.g. “I see you’re enjoying music this morning, nice! Let’s start one small study block 🌿”. " + easy + common
+        }
+        if settings.voice == "light" {
+            return "How to talk: plain, simple English, like a friend texting — e.g. “I see you’re enjoying music this morning, that’s nice! Let’s start one small study block 🌿”. " + easy +
+                "Only now and then — not in every message, and never more than one or two words — use a common Hindi word in Roman letters (acha, chalo, bas, thoda). Most messages have none. " + common
         }
         return "How to talk: simple everyday Hinglish, the way friends in India text — mostly easy English with common Hindi words in Roman letters " +
             "(acha, chalo, yaar, abhi, thoda, bas, kal, ekdum, sahi hai), e.g. “I see subah se music chal raha hai — acha hai! Chalo ab ek chhota study block karte hain 🌿”. " +
