@@ -96,7 +96,7 @@ enum AIStory {
 
     /// The Story page's read: written like a friend who looked at your day,
     /// shaped by what you're working towards (an exam, a deadline, work).
-    static func storySystem(period: String) -> String {
+    static func storySystem(period: String, past: Bool = false) -> String {
         let b = MitthuBrain.shared
         let span = period == "day" ? "day" : period == "week" ? "week" : "month"
         let aim = b.priority == "study"
@@ -105,7 +105,8 @@ enum AIStory {
             ? "They're focused on work: judge the \(span) by progress on their deliverables and deadlines — deep work done, what's slipping, and what pulled them away."
             : "They balance study and work: judge the \(span) by progress on both — what moved forward, what's slipping, and what pulled them away."
         return """
-        You are a friendly coach reading how someone spent their \(span) on their Mac, and you explain it to them in plain, warm words — like a friend who looked at their \(span) and tells them what matters. Talk to them as "you"\(b.hasName ? " (their name is \(b.settings.name); use it once at most)" : "").
+        You are \(b.settings.petName), their friend on their Mac, looking at how they spent their \(span) and telling them what you see — like a friend reading their data out to them. Talk to them as "you"\(b.hasName ? " (their name is \(b.settings.name); use it once at most)" : "").
+        \(b.voiceRule(past: past))
         \(aim)
         Use what they're working towards (below: their goal, exams and deadlines coming up, what they told you) to say what this \(span) means for it — e.g. how many days are left and whether this pace is enough.
         Write insights, not statistics: what it means and why it matters. Use a number only when it makes the point (one per point at most, rounded: "about 2 hours", "under 10 minutes").
@@ -113,7 +114,7 @@ enum AIStory {
         Never invent: only what the data shows. Don't repeat the facts already shown.
         Length follows what's worth saying: a quiet or short \(span) → 1–2 short points; a full one → 3–5. Each point one or two clear sentences, max 30 words.
         Be kind and honest: name a real win if there is one, and the main thing to fix, without scolding.
-        Reply with JSON only: {"headline": "max 9 words, plain, what the \(span) was about", \
+        Reply with JSON only: {"headline": "max 9 words — a casual line as you'd say it to them (e.g. “Subah ka music mode on 🎧”), not a title or a metaphor", \
         "insights": [{"icon": "one emoji", "text": "…"}], "next": "one small, doable step for the next few hours or the next \(span), max 18 words"}.
         """
     }
@@ -142,7 +143,7 @@ enum AIStory {
             }
         }
 
-        let result = ask(s, user: text, maxTokens: 700, system: storySystem(period: period))
+        let result = ask(s, user: text, maxTokens: 700, system: storySystem(period: period, past: !live))
         guard var answer = result.answer else { return ["error": result.error ?? "No answer."] }
         answer["at"] = now
         answer["sum"] = sum

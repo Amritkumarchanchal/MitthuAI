@@ -51,6 +51,7 @@ struct MitthuSettings: Codable, Equatable {
     var clickSpeed = "normal"       // fast, normal, slow
     // What matters most to you: auto (worked out from your time), study, work or both.
     var priority = "auto"
+    var voice = "hinglish"          // how Mitthu talks: "hinglish" or "english" — simple, everyday
     var askedPriority = false
     // Talking
     var talk = true                 // Mitthu says things beside the pet
@@ -217,6 +218,7 @@ struct MitthuSettings: Codable, Equatable {
         s.readsPerHour = [1, 2, 3, 4, 6, 10, 12].contains(s.readsPerHour) ? s.readsPerHour : 1
         s.nagEvery = [60, 120, 180, 240].contains(s.nagEvery) ? s.nagEvery : 120
         s.chatsPerDay = max(1, min(8, s.chatsPerDay))
+        if !["hinglish", "english"].contains(s.voice) { s.voice = "hinglish" }
         s.aiContext = String(s.aiContext.prefix(800))
         s.followUpDays = max(1, min(14, s.followUpDays)); s.followUpsPerDay = max(1, min(8, s.followUpsPerDay))
         s.questions = s.questions.map { q in
@@ -337,6 +339,7 @@ final class MitthuBrain {
             CREATE TABLE IF NOT EXISTS mitthu_lines (
               key TEXT PRIMARY KEY, text TEXT NOT NULL, created_ts REAL NOT NULL, facts TEXT)
             """)
+        store.db.run("ALTER TABLE mitthu_lines ADD COLUMN show_ts REAL DEFAULT 0")   // when it's due on screen (fails once it exists)
         store.db.run("DELETE FROM mitthu_lines WHERE created_ts < ?", [Date().timeIntervalSince1970 - 4 * 86400])
         store.db.run("""
             CREATE TABLE IF NOT EXISTS mitthu_memory (
@@ -850,6 +853,29 @@ final class MitthuBrain {
         Revisions are rewatch steps for study videos, spaced 1, 3, 7, 14 and 30 days apart. "Done" means the user marked it done. All times are the user's local time.
         """
 
+    /// Morning, afternoon… with the clock, so the tone and emoji fit the moment.
+    static func partOfDay(_ d: Date = Date()) -> String {
+        let h = Calendar.current.component(.hour, from: d)
+        let f = DateFormatter(); f.dateFormat = "h:mm a"
+        let part = h < 5 ? "late night" : h < 12 ? "morning" : h < 17 ? "afternoon" : h < 21 ? "evening" : "night"
+        return "\(part) (\(f.string(from: d)))"
+    }
+
+    /// How every message to the user should sound: simple everyday words,
+    /// straight from their data — Hinglish or English, as set in Pet → Look.
+    func voiceRule(at d: Date = Date(), past: Bool = false) -> String {
+        let common = "Talk straight from their data, like you're looking at it with them — what you see, what it means, what to do. " +
+            "No metaphors, no poetic or fancy words, no lecture. Short, friendly sentences. " +
+            (past ? "This is about a day that's over: talk about it in the past, and don't bring up what time it is now. One emoji that fits what happened (a win 🎉, a slow day 🌱, too much scrolling 📱)."
+                  : "One emoji that fits the moment and the time of day (morning start 🌿 or ☀️, a break ☕, evening 🌆, night 🌙, a win 🎉, urgent 🔥). It's \(MitthuBrain.partOfDay(d)) now.")
+        if settings.voice == "english" {
+            return "How to talk: simple everyday English, like a friend texting — e.g. “I see you’re enjoying music this morning, nice! Let’s start one small study block 🌿”. " + common
+        }
+        return "How to talk: simple everyday Hinglish, the way friends in India text — mostly easy English with common Hindi words in Roman letters " +
+            "(acha, chalo, yaar, abhi, thoda, bas, kal, ekdum, sahi hai), e.g. “I see subah se music chal raha hai — acha hai! Chalo ab ek chhota study block karte hain 🌿”. " +
+            "Never formal or pure Hindi, never Devanagari, not too much Hindi either. " + common
+    }
+
     var aboutForAI: String {
         var out = [MitthuBrain.glossary]
         let me = settings.aiContext.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -872,6 +898,7 @@ final class MitthuBrain {
         "important": [ids of the deadlines that look real and important], "why": "one short line: your reasoning", \
         "insight": "always fill, max 30 words — \(priority == "work" ? "a practical suggestion from what they worked on this week and their deadlines: what to do next, and what's slipping" : priority == "study" ? "connect the dots between what they studied today and this week: how the topics link, a gap, and what to revise or learn next" : "connect the dots between their study and work this week: how topics link, what's slipping, what to do next")", \
         "tracks": [{"id": deadline id, "status": "on track|behind|at risk", "note": "max 8 words, from time left and time spent on related things"}]}
+        Write "say" and "insight" this way — \(voiceRule())
         \(aboutForAI)
         """
     }
@@ -1480,6 +1507,7 @@ final class MitthuBrain {
             let system = """
                 You are \(settings.petName), a parrot on the user's Mac desktop. Write their \(kind == "week" ? "weekly" : "monthly") recap: what they achieved, honestly and warmly. \
                 Reply with JSON only: {"achieved": "max 25 words, the real wins with numbers", "next": "max 18 words, one thing to do next \(kind)"}. Never invent numbers.
+                \(voiceRule())
                 \(aboutForAI)
                 """
             reply = askModel(system: system, user: digest, maxTokens: 300)
@@ -1699,6 +1727,7 @@ final class MitthuBrain {
             Start with a short warm greeting (max 7 words\(hasName ? ", using their name" : "")), then answer in 2–5 short points, \
             most useful first, each max 16 words, each starting with one fitting emoji. No sign-off, no parrot emoji, never the [id] tags. \
             Reply with JSON only: {"greeting": "Hey there! Here's your day", "points": ["📚 point", "⏰ point"], "ids": [ids of the Brain items you mention, from the [id] tags]}.
+            Write what they read this way — \(voiceRule())
             \(aboutForAI)
             """
         let user = "Their data:\n\(data)\n\nTheir question: \(q)"
@@ -1931,6 +1960,7 @@ final class MitthuBrain {
                 For each, one line: what it is, when it's due, and one small next step (or ask if it's done). \
                 A meeting just happens at its time: say when it is and that you'll remind them before it starts — don't ask if it's done. Max 28 words each, at most one emoji, warm and plain. \
                 Reply with JSON only: {"intro": "max 18 words on how today went", "items": [{"n": item number, "say": "the line"}]} — every item once.
+                Write what they read this way — \(voiceRule())
                 \(aboutForAI)
                 """
             let r = askModel(system: system, user: user, maxTokens: 1000)
@@ -2101,6 +2131,7 @@ final class MitthuBrain {
             "tell": "… or empty", \(allowChat ? "\"ask\": {\"q\": \"…\", \"choices\": [\"…\"]} or null, " : "")\
             "items": [{"n": line number, "title": "short — what to do", "kind": "deadline|bill|meeting|task", "due": "YYYY-MM-DDTHH:MM", "sure": true or false, "ask": "if not sure, one short question"}]}. \
             No time given → 09:00. Empty lists if nothing qualifies.
+            Write "tell" and "ask" this way (notes stay plain, clear English) — \(voiceRule())
             \(aboutForAI)
             """
         let r = askModel(system: system, user: user, maxTokens: 1400, session: sess)
@@ -2290,8 +2321,15 @@ final class MitthuBrain {
         lock.lock()
         state.nag[key] = ts + Double(settings.nagEvery) * 60; state.nagN[key] = n; state.nagAt = ts
         lock.unlock(); persist()
-        let lead = n == 1 ? "🔥 Don’t lose this one" : n == 2 ? "🔥 Still open" : "🔥 Reminder \(n)"
-        let text = "\(lead), {name}: \(shortTitle(id, r.str("title"))) — \(due < ts ? "was due" : "due") \(MitthuBrain.when(due)). What should we do?"
+        let hi = settings.voice == "hinglish", t0 = shortTitle(id, r.str("title")), w = MitthuBrain.when(due)
+        let text: String
+        if hi {
+            let lead = n == 1 ? "🔥 {name}, ye miss mat karna" : n == 2 ? "🔥 {name}, ye abhi bhi pending hai" : "🔥 {name}, reminder \(n)"
+            text = "\(lead): \(t0) — \(due < ts ? "due tha" : "due hai") \(w). Kya karein?"
+        } else {
+            let lead = n == 1 ? "🔥 Don’t lose this one" : n == 2 ? "🔥 Still open" : "🔥 Reminder \(n)"
+            text = "\(lead), {name}: \(t0) — \(due < ts ? "was due" : "due") \(w). What should we do?"
+        }
         log("nag", title: "Urgent, reminder \(n): \(r.str("title").prefix(80))", said: named(text), factId: id)
         let url = ReminderScheduler.bestLink(r.str("url"), title: r.str("title"), store: store)
         return MitthuNote(id: "nag:\(id)", label: "HIGH PRIORITY", text: text, effect: nil, factId: id,
@@ -2505,12 +2543,13 @@ final class MitthuBrain {
     /// A line the AI wrote earlier for this moment, if it's still fresh.
     func line(_ key: String) -> String? {
         guard settings.aiWrites, settings.smart else { return nil }
-        let t = store?.db.query("SELECT text FROM mitthu_lines WHERE key = ? AND created_ts > ?", [key, Date().timeIntervalSince1970 - 3 * 86400]).first?.str("text") ?? ""
+        // Written (or rewritten) for this moment within the last 8 hours.
+        let t = store?.db.query("SELECT text FROM mitthu_lines WHERE key = ? AND created_ts > ?", [key, Date().timeIntervalSince1970 - 8 * 3600]).first?.str("text") ?? ""
         return t.isEmpty ? nil : t
     }
 
     func preparedLines() -> [[String: Any]] {
-        store?.db.query("SELECT key, text, created_ts FROM mitthu_lines ORDER BY created_ts DESC LIMIT 60") ?? []
+        store?.db.query("SELECT key, text, created_ts, show_ts FROM mitthu_lines ORDER BY CASE WHEN show_ts > 0 THEN show_ts ELSE created_ts END DESC LIMIT 60") ?? []
     }
 
     func prepDue(now: Date = Date()) -> Bool {
@@ -2526,14 +2565,19 @@ final class MitthuBrain {
         guard let store = store else { return 0 }
         let now = Date().timeIntervalSince1970
         lock.lock(); state.prepAt = now; lock.unlock(); persist()
+        // Each line gets the time it's due on screen. Only lines due in the next
+        // 3 hours are written; one older than 6 hours is written again with
+        // fresh data before it's shown.
         var items: [(key: String, facts: String)] = []
-        func have(_ k: String) -> Bool { !store.db.query("SELECT 1 FROM mitthu_lines WHERE key = ? AND created_ts > ?", [k, now - 2 * 86400]).isEmpty }
+        var showAt: [String: Double] = [:]
+        func have(_ k: String) -> Bool { !store.db.query("SELECT 1 FROM mitthu_lines WHERE key = ? AND created_ts > ?", [k, now - 6 * 3600]).isEmpty }
+        func soon(_ k: String, _ t: Double) -> Bool { showAt[k] = max(now, t); return max(now, t) <= now + 3 * 3600 }
         // Follow-ups
         for r in store.db.query(MitthuBrain.followSQL + " AND due_ts BETWEEN ? AND ? ORDER BY due_ts LIMIT 8",
                                 [now - 3 * 86400, now + Double(settings.followUpDays + 1) * 86400]) {
             let id = r.int("id"), due = r.double("due_ts")
             let key = "follow:\(id):\(due < now ? "after" : "before")"
-            guard !have(key) else { continue }
+            guard soon(key, due < now ? due + 3600 : due - Double(settings.followUpDays) * 86400), !have(key) else { continue }
             let src = ReminderScheduler.splitSource(r.str("source"))
             let detail = store.db.query("SELECT detail, note FROM facts WHERE id = ?", [id]).first
             items.append((key, "Follow-up on a \(r.str("kind")) \(due < now ? "that was due" : "due") \(MitthuBrain.day(due)): “\(ReminderScheduler.chatListClean(r.str("title")).prefix(100))”. " +
@@ -2546,7 +2590,7 @@ final class MitthuBrain {
             WHERE r.interval_idx >= 0 AND r.status = 'fired' AND f.status = 'open' AND r.fire_ts BETWEEN ? AND ? LIMIT 5
             """, [now - 7 * 86400, now - 12 * 3600]) {
             let key = "rewatch:\(r.int("rid"))"
-            guard !have(key) else { continue }
+            guard soon(key, now), !have(key) else { continue }
             items.append((key, "They missed rewatch step \(r.int("interval_idx") + 1) of 5 of a study video, due \(MitthuBrain.day(r.double("fire_ts"))): “\(r.str("title").prefix(100))”. Nudge them to rewatch it."))
         }
         // Videos to ask about
@@ -2554,7 +2598,7 @@ final class MitthuBrain {
             SELECT id, title, source, watch_secs FROM facts WHERE kind = 'watched' AND status = 'open' AND created_ts > ? AND watch_secs >= 240 LIMIT 5
             """, [now - 18 * 3600]) {
             let key = "video:\(r.int("id"))"
-            guard !have(key), state.asked[key] == nil else { continue }
+            guard soon(key, now), !have(key), state.asked[key] == nil else { continue }
             items.append((key, "They watched “\(r.str("title").prefix(100))” for \(Story.dur(r.double("watch_secs"))) today. Ask whether it was study, work or just for fun (buttons follow)."))
         }
         // Items it's unsure of
@@ -2562,7 +2606,7 @@ final class MitthuBrain {
             SELECT id, title, due_ts, source FROM facts WHERE needs_review = 1 AND status = 'open' AND created_ts > ? LIMIT 5
             """, [now - 4 * 86400]) {
             let key = "confirm:\(r.int("id"))"
-            guard !have(key) else { continue }
+            guard soon(key, now), !have(key) else { continue }
             let src = ReminderScheduler.splitSource(r.str("source"))
             items.append((key, "Unsure about an item found in \(src.app): “\(r.str("title").prefix(100))”, read as due \(r.double("due_ts") > 0 ? MitthuBrain.day(r.double("due_ts")) : "no date"). Ask if the date is right and if it's theirs."))
         }
@@ -2573,9 +2617,12 @@ final class MitthuBrain {
             name the thing, where it came from, and the day; then the question. Warm, simple, max 30 words, at most one emoji. \
             Don't state hours or minutes left (that changes); say the day. Buttons follow, so don't list options. \
             Reply with JSON only: {"lines": [{"n": the item's number, "text": "the line"}]} — one per item, using the numbers given.
+            Write what they read this way — \(voiceRule())
             \(aboutForAI)
             """
-        let user = items.enumerated().map { "[\($0.offset + 1)] \($0.element.facts)" }.joined(separator: "\n")
+        let sf = DateFormatter(); sf.dateFormat = "EEE h a"
+        let user = items.enumerated().map { "[\($0.offset + 1)] (shown \(MitthuBrain.partOfDay(Date(timeIntervalSince1970: showAt[$0.element.key] ?? now)))) \($0.element.facts)" }.joined(separator: "\n")
+        _ = sf
         let r = askModel(system: system, user: user, maxTokens: 900)
         var saved = 0
         for l in (r.answer?["lines"] as? [[String: Any]] ?? []) {
@@ -2583,8 +2630,8 @@ final class MitthuBrain {
             guard n >= 1 && n <= items.count,
                   let t = (l["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), t.count >= 10 else { continue }
             let k = items[n - 1].key
-            store.db.run("INSERT OR REPLACE INTO mitthu_lines (key, text, created_ts, facts) VALUES (?,?,?,?)",
-                         [k, String(t.prefix(260)), now, items.first { $0.key == k }?.facts ?? ""])
+            store.db.run("INSERT OR REPLACE INTO mitthu_lines (key, text, created_ts, facts, show_ts) VALUES (?,?,?,?,?)",
+                         [k, String(t.prefix(260)), now, items.first { $0.key == k }?.facts ?? "", showAt[k] ?? now])
             saved += 1
         }
         log("prep", title: "Wrote \(saved) of \(items.count) lines ahead", provider: r.provider, input: user, output: r.raw,
@@ -2721,6 +2768,7 @@ final class MitthuBrain {
         "title": "short, e.g. Physics exam", "due": "YYYY-MM-DDTHH:MM or null", "start": "YYYY-MM-DDTHH:MM or null", "end": "YYYY-MM-DDTHH:MM or null"}]}. \
         Rules: exams, deadlines, bills, meetings and dated tasks need "due" (no time given → 09:00). study_plan and work_plan are times they intend to study or work today or later: they need start and end (no end given → 2 hours after start). \
         A task with no date has due null. Anything else worth remembering is a note. Resolve words like tomorrow or Friday from now. Never invent a date they didn't give. If they say no or nothing, items is [].
+        Write "reply" this way — \(voiceRule())
         \(aboutForAI)
         """
     }
@@ -2986,7 +3034,8 @@ final class MitthuBrain {
         Reply with JSON only: {"verdict": "important|normal|noise", "say": "max 25 words, warm and direct, uses their name, what to do next; empty if noise", \
         "why": "one short line: your reasoning"}. \
         important = a real exam, application, fee, assignment, bill, interview or work deliverable. Revision reminders for videos they watched are normal unless clearly off-topic. When unsure, choose normal, not noise.
-        \(aboutForAI)
+        Write what they read this way — \(voiceRule())
+            \(aboutForAI)
         """
     }
 

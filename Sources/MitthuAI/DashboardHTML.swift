@@ -999,7 +999,7 @@ function ptRender() {
       '<details class="rm-how"><summary>What ' + name + ' knows (' + (D.memory || []).length + ')</summary>' + (memory || '<p class="hint">Nothing yet.</p>') + '</details>') +
 
     card('🎨 Look',
-      '<div class="ai-grid">' + ptIn('petName', 'Its name', d, 'text', 'maxlength="24"') + ptIn('name', 'Calls you', d, 'text', 'maxlength="24"') + ptSel('pet', 'Pet', pets) +
+      '<div class="ai-grid">' + ptIn('petName', 'Its name', d, 'text', 'maxlength="24"') + ptIn('name', 'Calls you', d, 'text', 'maxlength="24"') + ptSel('voice', 'Talks in', {hinglish: '🇮🇳 Hinglish — simple', english: 'English — simple'}) + ptSel('pet', 'Pet', pets) +
         ptSel('position', 'Corner', {'bottom-right':'Bottom right','bottom-left':'Bottom left','top-right':'Top right','top-left':'Top left'}) +
         ptSel('size', 'Size', {1:'Small',2:'Medium',3:'Large'}) + ptSel('surface', 'Bubble', {glass:'Liquid Glass',frost:'Frosted',solid:'Solid'}) +
         ptSel('clickStyle', 'Card text', {terminal:'Typing', instant:'Instant'}) + ptSel('clickSpeed', 'Speed', {fast:'Fast', normal:'Normal', slow:'Slow'}) +
@@ -1034,7 +1034,7 @@ function ptRender() {
       (pick.at ? '<p class="hint">Last: ' + (pick.say ? '“' + mtEsc(pick.say) + '”' : 'nothing worth saying') + '</p>' : '') +
       '<span class="hint" id="pt-smart-out"></span>' +
       '<details class="rm-how"><summary>Lines written ahead (' + (D.lines || []).length + ')</summary>' +
-        ((D.lines || []).map(l => '<div class="pt-mem"><div><span class="hint">' + ptWhen(l.created_ts) + '</span><br>' + mtEsc(l.text) + '</div></div>').join('') || '<p class="hint">None yet.</p>') + btn('prepare', 'Write now') + '</details>' +
+        ((D.lines || []).map(l => '<div class="pt-mem"><div><span class="hint">' + (l.show_ts ? '🕒 shows ' + ptWhen(l.show_ts) + ' · ' : '') + 'written ' + ptWhen(l.created_ts) + '</span><br>' + mtEsc(l.text) + '</div></div>').join('') || '<p class="hint">None yet.</p>') + btn('prepare', 'Write now') + '</details>' +
       '<details class="rm-how"><summary>What the AI is told</summary><pre class="pt-pre">' + mtEsc(D.aiTold || '') + '</pre></details>' +
       '<details class="rm-how" id="pt-logbox"><summary>Log</summary><div id="pet-log"><p class="hint">Loading…</p></div></details>') +
     '<p class="hint" id="pt-status" style="margin-top:8px">&nbsp;</p>';
