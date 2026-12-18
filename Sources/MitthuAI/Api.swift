@@ -256,6 +256,15 @@ final class Api {
                 DispatchQueue.main.async { Mitthu.shared.ask(id) }
             case "forget":
                 if let id = (body["id"] as? Int).map(Int64.init) ?? (body["id"] as? Double).map({ Int64($0) }) { b.forget(id) }
+            case "pulse":
+                guard let n = b.pulseDue(force: true) else {
+                    return ("200 OK", ct, Api.json(["ok": false, "error": "Not enough tracked today yet for an update."]), [:])
+                }
+                DispatchQueue.main.async { Mitthu.shared.say(n) }
+                return ("200 OK", ct, Api.json(["ok": true, "said": b.named(n.text)]), [:])
+            case "pulseprep":
+                let n = b.preparePulse()
+                return ("200 OK", ct, Api.json(["ok": true, "saved": n]), [:])
             case "nag":
                 guard let n = b.nagDue(force: true) else {
                     return ("200 OK", ct, Api.json(["ok": false, "error": "Nothing urgent right now — no deadline or bill due in the next 3 days."]), [:])

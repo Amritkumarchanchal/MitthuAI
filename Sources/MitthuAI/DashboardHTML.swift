@@ -1008,7 +1008,8 @@ function ptRender() {
         tile('reactionMotion', '🎉 Cheer', 'When it speaks') + tile('clickSummary', '👆 Click for today', 'Double-click to ask') + '</div>') +
 
     card('🗣 Messages',
-      '<div class="pt-grid">' + tile('talk', '💡 Speaks up', 'Tips about your day') + tile('handlesReminders', '⏰ Says reminders', 'Instead of banners') + '</div>' +
+      '<div class="pt-grid">' + tile('talk', '💡 Speaks up', 'Tips about your day') +
+        tile('pulse', '⏱ Regular updates', 'Today, usual time, week, coming up · AI writes ahead', opt('pulseEvery', [[10,'every 10 min'],[15,'every 15 min'],[20,'every 20 min'],[30,'every 30 min'],[60,'every 1 h']]) + btn('pulse', 'Try')) + tile('handlesReminders', '⏰ Says reminders', 'Instead of banners') + '</div>' +
       '<details class="rm-how"><summary>Messages (' + d.messages.length + ')</summary><p class="hint">' + D.tokens.split(' ').map(t => '<code>{' + t + '}</code>').join(' ') + '</p>' + msgs + '</details>' +
       '<details class="rm-how"><summary>When it may speak</summary><div class="pt-days">' + days + '</div>' +
         '<div class="ai-grid">' + ptIn('start', 'From', d, 'time') + ptIn('end', 'Until', d, 'time') + ptIn('gap', 'Gap (min)', d, 'number', 'min="5" max="360"') +
@@ -1083,7 +1084,7 @@ function ptChange(e) {
   const qi = t.closest('.pt-item'), mi = t.closest('.pt-msg');
   const obj = qi ? ptDraft.questions[+qi.dataset.q] : mi ? ptDraft.messages[+mi.dataset.i] : ptDraft;
   let v = t.type === 'checkbox' ? t.checked : t.type === 'number' ? (parseInt(t.value, 10) || 0) : t.value;
-  if (['size','smartEvery','scanEvery','questionsPerDay','followUpDays','followUpsPerDay','askCategoryMinutes','meetingLead','aiPerHour','readsPerHour','nagEvery','chatsPerDay'].includes(t.dataset.k)) v = parseInt(v, 10);
+  if (['size','smartEvery','scanEvery','questionsPerDay','followUpDays','followUpsPerDay','askCategoryMinutes','meetingLead','aiPerHour','readsPerHour','nagEvery','chatsPerDay','pulseEvery'].includes(t.dataset.k)) v = parseInt(v, 10);
   obj[t.dataset.k] = v;
   ptSync();
   ptSave(t.type === 'checkbox' || t.tagName === 'SELECT');
@@ -1128,6 +1129,9 @@ document.addEventListener('click', async e => {
     } else if (act === 'forget') {
       await api('/api/mitthu', {method:'POST', body: JSON.stringify({action:'forget', id: +b.dataset.id})});
       b.closest('.pt-mem').remove();
+    } else if (act === 'pulse') {
+      const r = await api('/api/mitthu', {method:'POST', body: JSON.stringify({action: 'pulse'})});
+      out.textContent = r.ok ? 'On the desktop: “' + r.said + '”' : r.error;
     } else if (act === 'nag') {
       const r = await api('/api/mitthu', {method:'POST', body: JSON.stringify({action: 'nag'})});
       out.textContent = r.ok ? 'On the desktop: “' + r.said + '”' : r.error;

@@ -268,3 +268,15 @@ everything across. Not used with a model server.
 Mitthu's saved state (how far it has read, snoozes, what it asked, where you
 dragged it) loads over the defaults, so a newer version that adds a field
 keeps the rest instead of starting over.
+
+## Regular updates
+
+Every 15 minutes (⏱ Regular updates: 10–60 min), one short update:
+📊 today so far, 🕒 what you usually do at this hour (last 14 days) against
+now, 📈 this week against last week by the same point, or 📅/⏳ the meeting
+or deadline coming up. A meeting in the next 3 hours goes first; from 6 PM
+the week comparison leads; otherwise they take turns. The numbers are worked
+out on the Mac. Every 30 minutes the AI writes the next half hour's updates
+ahead, each with its show time, in your voice and framed by your goal; when
+none is ready, the built-in wording shows. Quiet outside active hours,
+while paused or away, and within 5 minutes of another message.

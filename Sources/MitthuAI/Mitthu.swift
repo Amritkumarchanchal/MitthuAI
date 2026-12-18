@@ -621,6 +621,8 @@ final class Mitthu {
             var note = self.brain.tick()
             // Urgent and still open: back every few hours until you pick something.
             if note == nil, let n = self.brain.nagDue() { note = n }
+            // Regular updates: the AI writes the next half hour ahead; one shows every 15 min.
+            if self.brain.pulsePrepDue() { self.brain.preparePulse() }
             // The end of your day: everything pending, one by one.
             var roundNotes: [MitthuNote] = []
             if note == nil, self.brain.roundDue() { roundNotes = self.brain.eveningRound() }
@@ -645,6 +647,7 @@ final class Mitthu {
                 let r = self.brain.runScan()
                 if note == nil, let n = r.note, self.brain.canSpeak { note = n; self.brain.countSaid() }
             }
+            if note == nil, roundNotes.isEmpty, fresh.isEmpty, let p = self.brain.pulseDue() { note = p }
             DispatchQueue.main.async {
                 self.thinking = false
                 fresh.forEach { self.say($0) }

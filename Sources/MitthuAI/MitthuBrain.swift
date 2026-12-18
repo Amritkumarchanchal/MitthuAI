@@ -91,6 +91,8 @@ struct MitthuSettings: Codable, Equatable {
     var casualQs = true             // a curious question now and then, after a read
     var chatsPerDay = 3
     var daySession = true           // Claude / Antigravity: one conversation per day for the reads
+    var pulse = true                // a short message every few minutes: today so far, usual now, the week, what's coming
+    var pulseEvery = 15             // minutes
     var aiContext = ""              // about you, in your words — every AI request gets it
     var aiWrites = true             // the AI writes Mitthu's questions ahead of time; stored, shown when due
     var askVideos = true            // "was this video study, work or fun?" — one click, for videos it isn't sure of
@@ -219,6 +221,7 @@ struct MitthuSettings: Codable, Equatable {
         s.nagEvery = [60, 120, 180, 240].contains(s.nagEvery) ? s.nagEvery : 120
         s.chatsPerDay = max(1, min(8, s.chatsPerDay))
         if !["light", "hinglish", "english"].contains(s.voice) { s.voice = "light" }
+        s.pulseEvery = [10, 15, 20, 30, 60].contains(s.pulseEvery) ? s.pulseEvery : 15
         s.aiContext = String(s.aiContext.prefix(800))
         s.followUpDays = max(1, min(14, s.followUpDays)); s.followUpsPerDay = max(1, min(8, s.followUpsPerDay))
         s.questions = s.questions.map { q in
@@ -308,6 +311,9 @@ final class MitthuBrain {
         var chatAt = 0.0                        // last casual question
         var chatN = 0                           // casual questions today
         var chatQ = ""                          // the one on screen
+        var pulseAt = 0.0                       // last regular update shown
+        var pulseN = 0                          // regular updates today (picks the type)
+        var pulsePrepAt = 0.0                   // last time the AI wrote them ahead
         var scanAfter: Int64 = 0                // last captured-text chunk the AI has read
         var scanAt = 0.0
         var unsure: [String: String] = [:]      // fact id → the question to ask about it
@@ -2211,6 +2217,187 @@ final class MitthuBrain {
         return (MitthuNote(id: "scan", label: "FOUND FOR YOU",
                            text: "🔎 Spotted in what you read: \(added.prefix(2).joined(separator: "; "))\(added.count > 2 ? " +\(added.count - 2) more" : ""). Saved to Brain.",
                            effect: "xp", factId: added.count == 1 ? firstId : nil), saved, nil)
+    }
+
+    // MARK: Regular updates — a short message every 15 minutes
+
+    /// Seconds by kind (study, build, fun…) between two times, idle left out.
+    func kindSecs(_ a: Double, _ b: Double) -> [String: Double] {
+        guard let store = store, b > a else { return [:] }
+        var cache: [String: String] = [:], out: [String: Double] = [:]
+        for e in store.db.query("""
+            SELECT app, title, MAX(url) AS url, SUM(MIN(ts_end, ?) - MAX(ts_start, ?)) AS s FROM events
+            WHERE ts_end > ? AND ts_start < ? AND is_idle = 0 GROUP BY app, title
+            """, [b, a, a, b]) {
+            let key = e.str("app") + "|" + e.str("title")
+            let k = cache[key] ?? Story.classify(app: e.str("app"), title: e.str("title"), url: e.str("url").isEmpty ? nil : e.str("url"), store: store)
+            cache[key] = k
+            out[k, default: 0] += max(0, e.double("s"))
+        }
+        return out
+    }
+
+    private func kindName(_ id: String) -> String {
+        let k = Story.kind(id)
+        return "\(k.emoji) \(id == "build" ? "coding" : id == "plan" ? "planning" : id == "fun" ? "entertainment" : id == "work" ? "work" : k.label.lowercased())"
+    }
+
+    /// Plain facts for the updates, worked out on the Mac (no AI): today so
+    /// far, what you usually do at this hour, this week against last week by
+    /// the same point, and what's coming up.
+    func pulseFacts(now: Date = Date()) -> [String: String] {
+        guard let store = store else { return [:] }
+        let ts = now.timeIntervalSince1970, cal = Calendar.current
+        let day0 = cal.startOfDay(for: now).timeIntervalSince1970
+        let focus = focusKinds
+        var out: [String: String] = [:]
+        // Today so far
+        let today = kindSecs(day0, ts)
+        let top = today.filter { $0.value >= 300 && $0.key != "other" }.sorted { $0.value > $1.value }.prefix(3)
+        let focusToday = today.filter { focus.contains($0.key) }.values.reduce(0, +)
+        if !top.isEmpty {
+            out["glimpse"] = "Today so far: " + top.map { "\(kindName($0.key)) \(Story.dur($0.value))" }.joined(separator: ", ") +
+                ". On the goal (\(goal)): \(Story.dur(focusToday))."
+        }
+        // Usually at this hour (last 14 days) vs right now (last 30 min)
+        let h = cal.component(.hour, from: now)
+        var counts: [String: Int] = [:]
+        for d in 1...14 {
+            guard let day = cal.date(byAdding: .day, value: -d, to: cal.startOfDay(for: now)),
+                  let a = cal.date(bySettingHour: h, minute: 0, second: 0, of: day) else { continue }
+            let k = kindSecs(a.timeIntervalSince1970, a.timeIntervalSince1970 + 3600).filter { $0.key != "other" }.max { $0.value < $1.value }
+            if let k = k, k.value >= 600 { counts[k.key, default: 0] += 1 }
+        }
+        let nowKind = kindSecs(ts - 1800, ts).filter { $0.key != "other" }.max { $0.value < $1.value }
+        if let usual = counts.max(by: { $0.value < $1.value }), usual.value >= 3 {
+            let hf = DateFormatter(); hf.dateFormat = "h a"
+            out["habit"] = "Usually around \(hf.string(from: now)) you're on \(kindName(usual.key)) (\(usual.value) of the last 14 days)." +
+                (nowKind.map { $0.value >= 300 ? " Right now (last 30 min): \(kindName($0.key)) \(Story.dur($0.value))." : "" } ?? "")
+        }
+        // This week vs last week, same point
+        let wk = weekStart(now).timeIntervalSince1970
+        let thisWeek = kindSecs(wk, ts), lastWeek = kindSecs(wk - 7 * 86400, ts - 7 * 86400)
+        let fThis = thisWeek.filter { focus.contains($0.key) }.values.reduce(0, +)
+        let fLast = lastWeek.filter { focus.contains($0.key) }.values.reduce(0, +)
+        if fThis + fLast >= 600 {
+            let diff = fThis - fLast
+            var line = "This week so far, \(goal): \(Story.dur(fThis)) vs \(Story.dur(fLast)) by this time last week (\(diff >= 0 ? "+" : "−")\(Story.dur(abs(diff))))."
+            let changes = Set(thisWeek.keys).union(lastWeek.keys).filter { $0 != "other" }
+                .map { ($0, (thisWeek[$0] ?? 0) - (lastWeek[$0] ?? 0)) }.filter { abs($0.1) >= 1800 }.sorted { abs($0.1) > abs($1.1) }.prefix(2)
+            if !changes.isEmpty { line += " Biggest changes: " + changes.map { "\(kindName($0.0)) \($0.1 >= 0 ? "+" : "−")\(Story.dur(abs($0.1)))" }.joined(separator: ", ") + "." }
+            out["week"] = line
+        }
+        // Coming up: a meeting in the next 3 h, else the nearest real deadline
+        if let m = store.db.query("SELECT id, title, due_ts FROM facts WHERE status = 'open' AND kind = 'meeting' AND due_ts > ? AND due_ts < ? ORDER BY due_ts LIMIT 1", [ts, ts + 3 * 3600]).first {
+            let tf = DateFormatter(); tf.dateFormat = "h:mm a"
+            out["countdown"] = "Meeting “\(shortTitle(Int64(m.int("id")), m.str("title")))” at \(tf.string(from: Date(timeIntervalSince1970: m.double("due_ts")))) — in \(Story.dur(m.double("due_ts") - ts))."
+        } else if let d = store.db.query("""
+            SELECT id, title, due_ts FROM facts WHERE status = 'open' AND kind IN ('deadline','bill','exam') AND needs_review = 0
+            AND due_ts > ? AND due_ts < ? ORDER BY due_ts LIMIT 1
+            """, [ts, ts + 21 * 86400]).first {
+            let days = Int((d.double("due_ts") - ts) / 86400)
+            out["countdown"] = "Next: “\(shortTitle(Int64(d.int("id")), d.str("title")))” — \(days == 0 ? "today" : days == 1 ? "tomorrow" : "in \(days) days") (\(MitthuBrain.when(d.double("due_ts"))))."
+        }
+        return out
+    }
+
+    /// Which kind of update fits this slot: a meeting soon comes first; the
+    /// evening leans on the week; otherwise they take turns.
+    func pulseKind(_ n: Int, at d: Date, facts: [String: String]) -> String? {
+        if let c = facts["countdown"], c.hasPrefix("Meeting") { return "countdown" }
+        let h = Calendar.current.component(.hour, from: d)
+        let order = h >= 18 ? ["week", "glimpse", "countdown", "week", "habit"] : ["glimpse", "habit", "countdown", "glimpse", "week"]
+        for i in 0..<order.count { let k = order[(n + i) % order.count]; if facts[k] != nil { return k } }
+        return nil
+    }
+
+    private static let pulseLabels = ["glimpse": "TODAY SO FAR", "habit": "USUALLY NOW", "week": "THIS WEEK", "countdown": "COMING UP"]
+
+    /// The built-in wording, when there's no AI line ready.
+    private func pulseDefault(_ kind: String, _ facts: [String: String]) -> String {
+        let f = facts[kind] ?? ""
+        switch kind {
+        case "glimpse": return "📊 " + f
+        case "habit": return "🕒 " + f
+        case "week": return "📈 " + f
+        default: return (f.hasPrefix("Meeting") ? "📅 " : "⏳ ") + f
+        }
+    }
+
+    func pulseDue(now: Date = Date(), force: Bool = false) -> MitthuNote? {
+        let ts = now.timeIntervalSince1970
+        let wd = (Calendar.current.component(.weekday, from: now) + 5) % 7 + 1
+        lock.lock()
+        let ok = settings.visible && settings.talk && settings.pulse && state.pause <= ts
+            && settings.weekdays.contains(wd) && inWindow(settings.start, settings.end, now)
+            && ts - state.pulseAt >= Double(settings.pulseEvery) * 60 - 30 && ts - state.last >= 5 * 60
+        let n = state.pulseN
+        lock.unlock()
+        guard force || (ok && MitthuBrain.idleSeconds() < 300), let store = store else { return nil }
+        let facts = pulseFacts(now: now)
+        guard let kind = pulseKind(n, at: now, facts: facts) else { return nil }
+        // A line the AI wrote for this slot (±half a slot), if there is one.
+        let half = Double(settings.pulseEvery) * 30
+        let ai = store.db.query("SELECT key, text FROM mitthu_lines WHERE key LIKE 'pulse:%' AND show_ts BETWEEN ? AND ? AND created_ts > ? ORDER BY ABS(show_ts - ?) LIMIT 1",
+                                [ts - half, ts + half, ts - 2 * 3600, ts]).first
+        let text = ai?.str("text") ?? pulseDefault(kind, facts)
+        if let k = ai?.str("key") { store.db.run("DELETE FROM mitthu_lines WHERE key = ?", [k]) }
+        lock.lock(); state.pulseAt = ts; state.pulseN += 1; lock.unlock(); persist()
+        log("pulse", title: "Update (\(kind)) — \(ai == nil ? "built-in" : "written ahead")", said: named(text), input: facts[kind] ?? "")
+        return MitthuNote(id: "pulse", label: MitthuBrain.pulseLabels[kind] ?? "UPDATE", text: text, effect: nil)
+    }
+
+    func pulsePrepDue(now: Date = Date()) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return settings.visible && settings.pulse && settings.smart && usesAI(settings.smartProvider)
+            && callsInHour() < budget && now.timeIntervalSince1970 - state.pulsePrepAt >= 30 * 60
+    }
+
+    /// Every half hour: the AI writes the next half hour's updates ahead,
+    /// each for its time, from the same facts. Shown when their time comes.
+    @discardableResult
+    func preparePulse() -> Int {
+        guard let store = store else { return 0 }
+        let now = Date(), ts = now.timeIntervalSince1970
+        lock.lock(); state.pulsePrepAt = ts; let n0 = state.pulseN; let last = state.pulseAt; lock.unlock(); persist()
+        let every = Double(settings.pulseEvery) * 60
+        var slot = max(ts, last + every)
+        var slots: [(at: Double, kind: String)] = []
+        let facts = pulseFacts(now: now)
+        var i = 0
+        while slot <= ts + 35 * 60 && slots.count < 4 {
+            if let k = pulseKind(n0 + i, at: Date(timeIntervalSince1970: slot), facts: facts) { slots.append((slot, k)) }
+            slot += every; i += 1
+        }
+        guard !slots.isEmpty else { return 0 }
+        let tf = DateFormatter(); tf.dateFormat = "h:mm a"
+        let said = store.db.query("SELECT said FROM mitthu_log WHERE kind = 'pulse' AND ts >= ? ORDER BY ts DESC LIMIT 6",
+                                  [Calendar.current.startOfDay(for: now).timeIntervalSince1970]).map { "- " + $0.str("said").prefix(120) }
+        let user = "Facts (worked out from their screen time, as of now):\n" + facts.map { "- \($0.key): \($0.value)" }.sorted().joined(separator: "\n") +
+            "\n\nWhat they're doing now: " + snapshot(now: now).recentTop +
+            (said.isEmpty ? "" : "\n\nAlready said today (don't repeat):\n" + said.joined(separator: "\n")) +
+            "\n\nWrite these updates:\n" + slots.enumerated().map { "[\($0.offset + 1)] \(tf.string(from: Date(timeIntervalSince1970: $0.element.at))) · \($0.element.kind)" }.joined(separator: "\n")
+        let system = """
+            You are \(settings.petName), a small parrot on the user's Mac; \(callThem). Every \(settings.pulseEvery) minutes you show one short update. \
+            Write one for each numbered slot, of the type given: glimpse = how today is going so far; habit = what they usually do at this time against what they're doing now; \
+            week = this week against last week by the same point; countdown = the meeting or deadline coming up. \
+            Their goal: \(goal) — frame each update around it (study: exam prep; work: deliverables). \
+            Use only the facts given, rounded ("about 2 hours"); never invent. It may show up to half an hour later, so say "so far", not exact minutes ago. \
+            Max 22 words each, one emoji, each different from the others and from what you already said. Add a small nudge only when it helps.
+            \(voiceRule())
+            Reply with JSON only: {"lines": [{"n": slot number, "text": "…"}]}.
+            """
+        let r = askModel(system: system, user: user, maxTokens: 500)
+        var saved = 0
+        for l in r.answer?["lines"] as? [[String: Any]] ?? [] {
+            guard let n = MitthuBrain.ids([l["n"] as Any]).first.map({ Int($0) - 1 }), slots.indices.contains(n),
+                  let t = (l["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), t.count >= 8 else { continue }
+            store.db.run("INSERT OR REPLACE INTO mitthu_lines (key, text, created_ts, facts, show_ts) VALUES (?,?,?,?,?)",
+                         ["pulse:\(Int(slots[n].at))", String(t.prefix(200)), ts, facts[slots[n].kind] ?? "", slots[n].at])
+            saved += 1
+        }
+        log("prep", title: "Wrote \(saved) of \(slots.count) updates ahead", provider: r.provider, input: user, output: r.raw, error: r.error, ms: r.ms)
+        return saved
     }
 
     // MARK: The day's AI thread
