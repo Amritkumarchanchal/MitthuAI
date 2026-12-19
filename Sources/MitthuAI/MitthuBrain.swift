@@ -591,9 +591,7 @@ final class MitthuBrain {
     }
 
     static func idleSeconds() -> Double {
-        [CGEventType.keyDown, .mouseMoved, .leftMouseDown, .scrollWheel].map {
-            CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0)
-        }.min() ?? 0
+        SystemIdle.seconds()   // the tracker's own reading, so the two never disagree
     }
 
     /// Why Mitthu can't speak on its own right now, or nil when it can.

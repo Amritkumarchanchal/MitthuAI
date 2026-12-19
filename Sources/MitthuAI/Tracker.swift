@@ -1,8 +1,42 @@
 import Cocoa
 import Foundation
 import Combine
+import IOKit
 import IOKit.pwr_mgt
 import CoreAudio
+
+/// How long since you last touched the keyboard, mouse or trackpad.
+///
+/// macOS keeps this in three places, and any one of them can stop updating:
+/// on 18 Dec 2026 `.hidSystemState` froze system-wide and read "14 hours"
+/// while the Mac was in use, so whole evenings were logged as Idle. Input
+/// seen by any of them is input, so the smallest reading wins; a stuck one
+/// only ever grows, and can no longer outvote the others. The session state
+/// also sees remote control (Screen Sharing, Chrome Remote Desktop).
+enum SystemIdle {
+    static func seconds() -> TimeInterval {
+        let anyInput = CGEventType(rawValue: ~0)!
+        return shortest([CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: anyInput),
+                         CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: anyInput),
+                         hardware()])
+    }
+
+    /// The smallest usable reading; 0 (in use) when there is none, so a
+    /// failure never logs real work as Idle.
+    static func shortest(_ readings: [TimeInterval?]) -> TimeInterval {
+        readings.compactMap { $0 }.filter { $0.isFinite && $0 >= 0 }.min() ?? 0
+    }
+
+    /// The hardware's own idle timer, from the I/O registry.
+    private static func hardware() -> TimeInterval? {
+        let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOHIDSystem"))
+        guard service != 0 else { return nil }
+        defer { IOObjectRelease(service) }
+        guard let n = IORegistryEntryCreateCFProperty(service, "HIDIdleTime" as CFString, kCFAllocatorDefault, 0)?
+            .takeRetainedValue() as? NSNumber else { return nil }
+        return TimeInterval(n.uint64Value) / 1_000_000_000
+    }
+}
 
 /// The activity logger: samples the frontmost app/window every second,
 /// writes timeline events on change, detects idle, and flags watched videos.
@@ -122,8 +156,7 @@ final class Tracker: ObservableObject {
             return
         }
 
-        let anyInput = CGEventType(rawValue: ~0)!
-        let idleSecs = CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: anyInput)
+        let idleSecs = SystemIdle.seconds()
         var nowIsIdle = idleSecs >= idleThreshold
         // Playing media holds display sleep off — both a reason not to call this
         // idle and evidence that the front window is playing something.
